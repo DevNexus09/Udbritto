@@ -7,8 +7,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps import admin_user
-from app.models import AuditLog, Org, SafetyRule, TransportRate, User, VerificationDoc
+from app.models import (
+    AuditLog,
+    Listing,
+    Order,
+    Org,
+    SafetyRule,
+    TransportRate,
+    User,
+    VerificationDoc,
+)
+from app.routers.orders import Donor, Recipient, base_out, detail
 from app.schemas.listings import SafetyRuleIn, TransportRateIn
+from app.schemas.orders import OrderDetailOut, OrderOut, OrderStatus, ResolveIn
 from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
 from app.services.safety_rules import DEFAULT_HOURS
 from app.services.storage import presign_doc_view
@@ -135,3 +146,45 @@ async def edit_transport_rate(
     )
     await db.commit()
     return body
+
+
+@router.get("/orders")
+async def list_orders(
+    status: OrderStatus = "disputed", db: AsyncSession = Depends(get_session)
+) -> list[OrderOut]:
+    q = (
+        select(Order, Listing, Donor, Recipient)
+        .join(Listing, Listing.id == Order.listing_id)
+        .join(Donor, Donor.id == Listing.org_id)
+        .join(Recipient, Recipient.id == Order.recipient_org_id)
+        .where(Order.status == status)
+        .order_by(Order.created_at)
+        .limit(200)
+    )
+    return [OrderOut(**base_out(*row, "admin")) for row in (await db.execute(q)).all()]
+
+
+@router.post("/orders/{order_id}/resolve")
+async def resolve_dispute(
+    order_id: uuid.UUID,
+    body: ResolveIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> OrderDetailOut:
+    order = await db.get(Order, order_id, with_for_update=True)
+    if order is None:
+        raise HTTPException(404, "not_found")
+    if order.status != "disputed":
+        raise HTTPException(409, "invalid_transition")
+    order.status = "resolved"
+    order.resolution_note = body.note
+    db.add(
+        AuditLog(
+            actor_id=admin.id,
+            action="order.resolve",
+            entity_id=str(order.id),
+            detail={"note": body.note, "qty_received": order.qty_received},
+        )
+    )
+    await db.commit()
+    return await detail(db, order, "admin")

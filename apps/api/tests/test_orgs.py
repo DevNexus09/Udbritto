@@ -53,6 +53,7 @@ async def review(
 
 
 async def assert_can_trade(db: AsyncSession, phone: str, allowed: bool) -> None:
+    db.expire_all()  # the org may be cached from an earlier call, before the admin approved it
     user = (await db.scalars(select(User).where(User.phone == phone))).one()
     if allowed:
         await trading_org(user, db)

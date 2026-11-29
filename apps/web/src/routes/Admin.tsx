@@ -24,6 +24,9 @@ export function Admin() {
         {t('nav.back')}
       </Link>
       <h2 className="text-xl font-semibold">{t('admin.title')}</h2>
+      <Link to="/admin/disputes" className="block text-green-800 underline">
+        {t('admin.disputes')}
+      </Link>
       <div role="tablist" className="flex flex-wrap gap-2">
         {ORG_STATUSES.map((s) => (
           <button

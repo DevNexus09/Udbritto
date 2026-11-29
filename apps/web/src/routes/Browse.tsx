@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Navigate } from 'react-router'
+import { Link, Navigate, useNavigate } from 'react-router'
 import {
   ALLERGENS,
   api,
@@ -10,12 +10,13 @@ import {
   type Allergen,
   type BrowseListing,
   type Kind,
+  type Me,
   type Mode,
 } from '../api/client'
 import { useAuth } from '../auth'
 import { ListingCard } from '../components/ListingCard'
 import { digits } from '../i18n'
-import { errorBox } from '../ui'
+import { errorBox, input } from '../ui'
 
 // MapLibre is ~250 KB gzipped: load it only when the map tab opens, so the list is fast on 3G.
 const BrowseMap = lazy(() => import('../components/BrowseMap'))
@@ -23,6 +24,61 @@ const BrowseMap = lazy(() => import('../components/BrowseMap'))
 const field = 'w-full rounded-lg border border-gray-300 px-3 py-2'
 
 type Price = 'any' | 'donation' | 'sale'
+
+// Quantity box + request button. The API re-checks eligibility and claims atomically.
+function RequestForm({ listing: l }: { listing: BrowseListing }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [qty, setQty] = useState(String(l.qty_remaining))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const o = await api.createOrder(l.id, Number(qty))
+      void navigate(`/orders/${o.id}`)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.code : 'unknown')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      <div className="flex gap-2">
+        <label className="flex-1">
+          <span className="sr-only">{t('listing.quantity')}</span>
+          <input
+            className={input}
+            type="number"
+            inputMode="decimal"
+            min="0.1"
+            max={l.qty_remaining}
+            step="any"
+            required
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded-xl bg-green-700 px-4 font-semibold text-white disabled:opacity-60"
+        >
+          {t('order.request')}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+    </form>
+  )
+}
 
 export function Browse() {
   const { t } = useTranslation()
@@ -39,10 +95,14 @@ export function Browse() {
   const [maxMinutes, setMaxMinutes] = useState('')
   const [exclude, setExclude] = useState<Allergen[]>([])
 
+  const [me, setMe] = useState<Me | null>(null)
+
   useEffect(() => {
-    if (user)
-      api.browse().then(setListings, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+    if (!user) return
+    api.browse().then(setListings, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+    api.myOrg().then(setMe, () => undefined) // only decides whether to show request buttons
   }, [user])
+  const myOrg = me?.org?.verification_status === 'approved' ? me.org : null
 
   const shown = useMemo(
     () =>
@@ -82,6 +142,7 @@ export function Browse() {
           ))}
         </ul>
       )}
+      {myOrg && myOrg.id !== l.org_id && <RequestForm listing={l} />}
     </ListingCard>
   )
 

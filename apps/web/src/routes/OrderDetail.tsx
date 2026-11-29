@@ -1,0 +1,475 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Link, Navigate, useParams } from 'react-router'
+import {
+  api,
+  ApiError,
+  CONDITIONS,
+  DELIVERY_MODES,
+  type Condition,
+  type Contact,
+  type DeliveryMode,
+  type Message,
+  type OrderDetail as Detail,
+} from '../api/client'
+import { useAuth } from '../auth'
+import { digits, fmtTime } from '../i18n'
+import { compressPhoto } from '../photo'
+import { errorBox, input, primaryBtn } from '../ui'
+
+const POLL_MS = 15_000 // shortcut: polling, no websockets; upgrade if chat gets busy
+const CANCELLABLE = new Set(['requested', 'accepted', 'transport_agreed', 'ready_for_pickup'])
+const secondaryBtn = 'w-full rounded-xl border border-gray-300 py-3 text-lg'
+const box = 'space-y-3 rounded-xl border border-gray-200 p-4'
+
+function ContactCard({ title, c }: { title: string; c: Contact }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <p className="font-semibold">{title}</p>
+      <p>{c.name_bn}</p>
+      <p>{c.address}</p>
+      <a
+        className="text-green-800 underline"
+        href={`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=17/${c.lat}/${c.lng}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {c.lat.toFixed(5)}, {c.lng.toFixed(5)}
+      </a>
+      {c.phones.map((p) => (
+        <a key={p} href={`tel:${p}`} className="block text-green-800 underline">
+          {digits(p)}
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function Messages({ orderId }: { orderId: string }) {
+  const { t } = useTranslation()
+  const [msgs, setMsgs] = useState<Message[]>([])
+  const [text, setText] = useState('')
+  const last = useRef(0)
+
+  const poll = useCallback(() => {
+    api.messages(orderId, last.current).then(
+      (m) => {
+        if (m.length === 0) return
+        last.current = Math.max(last.current, m[m.length - 1].id)
+        // Overlapping polls (StrictMode, a send right after a tick) can return the same rows.
+        setMsgs((x) => [...x, ...m.filter((n) => n.id > (x.at(-1)?.id ?? 0))])
+      },
+      () => undefined,
+    ) // a missed poll is retried in 15 s
+  }, [orderId])
+  useEffect(() => {
+    poll()
+    const id = setInterval(poll, POLL_MS)
+    return () => clearInterval(id)
+  }, [poll])
+
+  async function send(e: FormEvent) {
+    e.preventDefault()
+    if (!text.trim()) return
+    await api.sendMessage(orderId, text.trim()).catch(() => undefined)
+    setText('')
+    poll()
+  }
+
+  return (
+    <section className={box}>
+      <h3 className="font-semibold">{t('order.messages')}</h3>
+      <ul className="max-h-64 space-y-2 overflow-y-auto">
+        {msgs.map((m) => (
+          <li key={m.id} className="text-sm">
+            <span className="font-semibold">{t(`order.from.${m.side}`)}:</span> {m.body}
+          </li>
+        ))}
+      </ul>
+      <form onSubmit={send} className="flex gap-2">
+        <input
+          className={input}
+          aria-label={t('order.messages')}
+          maxLength={1000}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button type="submit" className="rounded-xl bg-green-700 px-4 text-white">
+          {t('order.send')}
+        </button>
+      </form>
+    </section>
+  )
+}
+
+export function OrderDetail() {
+  const { t } = useTranslation()
+  const { user } = useAuth()
+  const { id = '' } = useParams()
+  const [o, setO] = useState<Detail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  // form state
+  const [qty, setQty] = useState('')
+  const [reason, setReason] = useState('')
+  const [mode, setMode] = useState<DeliveryMode>('self')
+  const [cost, setCost] = useState('0')
+  const [riderName, setRiderName] = useState('')
+  const [riderPhone, setRiderPhone] = useState('')
+  const [received, setReceived] = useState('')
+  const [condition, setCondition] = useState<Condition>('ok')
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [note, setNote] = useState('')
+
+  const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
+  useEffect(() => {
+    if (user)
+      api.order(id).then((x) => {
+        setO(x)
+        setQty(String(x.qty_requested))
+        setReceived(String(x.qty_accepted ?? ''))
+      }, fail)
+  }, [user, id])
+
+  if (!user) return <Navigate to="/login" replace />
+
+  async function act(call: () => Promise<Detail>) {
+    setBusy(true)
+    setError(null)
+    try {
+      const x = await call()
+      setO(x)
+      setReceived(String(x.qty_accepted ?? ''))
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const submit = (call: () => Promise<Detail>) => (e: FormEvent) => {
+    e.preventDefault()
+    void act(call)
+  }
+
+  const header = (
+    <>
+      <Link to={o?.side === 'admin' ? '/admin/disputes' : '/orders'} className="text-green-800">
+        {t('nav.back')}
+      </Link>
+      {error && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+    </>
+  )
+  if (!o)
+    return (
+      <div className="space-y-4">
+        {header}
+        {!error && <p>{t('loading')}</p>}
+      </div>
+    )
+
+  const unit = t(`unit.${o.unit}`)
+  const me = o.side === 'donor' ? o.donor_org_id : o.recipient_org_id
+  const theirProposal = o.transport_proposed_by && o.transport_proposed_by !== me
+  const sections: ReactNode[] = []
+
+  if (o.side === 'donor' && o.status === 'requested')
+    sections.push(
+      <form
+        key="accept"
+        onSubmit={submit(() => api.acceptOrder(o.id, Number(qty)))}
+        className={box}
+      >
+        <label className="block space-y-2">
+          <span>{t('order.acceptQty', { unit })}</span>
+          <input
+            className={input}
+            type="number"
+            inputMode="decimal"
+            min="0.1"
+            max={o.qty_requested}
+            step="any"
+            required
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+          />
+        </label>
+        <button type="submit" disabled={busy} className={primaryBtn}>
+          {t('order.accept')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          className={secondaryBtn}
+          onClick={() => void act(() => api.declineOrder(o.id, reason))}
+        >
+          {t('order.decline')}
+        </button>
+      </form>,
+    )
+
+  if (o.status === 'accepted' && o.side !== 'admin') {
+    sections.push(
+      <div key="transport" className={box}>
+        <h3 className="font-semibold">{t('order.transport')}</h3>
+        {o.transport_mode && (
+          <p className="text-sm">
+            {t(theirProposal ? 'order.theyProposed' : 'order.youProposed')}:{' '}
+            {t(`delivery.${o.transport_mode}`)} · {digits(`৳${o.transport_cost}`)}
+            {o.rider_name && ` · ${o.rider_name}`}
+            {o.rider_phone && ` · ${digits(o.rider_phone)}`}
+          </p>
+        )}
+        {theirProposal && (
+          <button
+            type="button"
+            disabled={busy}
+            className={primaryBtn}
+            onClick={() => void act(() => api.acceptTransport(o.id))}
+          >
+            {t('order.agreeTransport')}
+          </button>
+        )}
+        <form
+          className="space-y-3"
+          onSubmit={submit(() =>
+            api.proposeTransport(o.id, {
+              mode,
+              cost: Number(cost),
+              rider_name: mode === 'rider' && riderName ? riderName : null,
+              rider_phone: mode === 'rider' && riderPhone ? riderPhone : null,
+            }),
+          )}
+        >
+          <select
+            className={input}
+            aria-label={t('order.transport')}
+            value={mode}
+            onChange={(e) => setMode(e.target.value as DeliveryMode)}
+          >
+            {DELIVERY_MODES.map((m) => (
+              <option key={m} value={m}>
+                {t(`delivery.${m}`)}
+              </option>
+            ))}
+          </select>
+          <label className="block space-y-1">
+            <span>{t('order.cost')}</span>
+            <input
+              className={input}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              required
+              value={cost}
+              onChange={(e) => setCost(e.target.value)}
+            />
+          </label>
+          {mode === 'rider' && (
+            <>
+              <input
+                className={input}
+                placeholder={t('order.riderName')}
+                value={riderName}
+                onChange={(e) => setRiderName(e.target.value)}
+              />
+              <input
+                className={input}
+                type="tel"
+                placeholder={t('order.riderPhone')}
+                value={riderPhone}
+                onChange={(e) => setRiderPhone(e.target.value)}
+              />
+            </>
+          )}
+          <button type="submit" disabled={busy} className={secondaryBtn}>
+            {t(o.transport_mode ? 'order.counterPropose' : 'order.propose')}
+          </button>
+        </form>
+      </div>,
+    )
+  }
+
+  if (o.side === 'donor' && o.status === 'transport_agreed')
+    sections.push(
+      <button
+        key="ready"
+        type="button"
+        disabled={busy}
+        className={primaryBtn}
+        onClick={() => void act(() => api.markReady(o.id))}
+      >
+        {t('order.markReady')}
+      </button>,
+    )
+
+  if (o.side !== 'admin' && o.status === 'ready_for_pickup')
+    sections.push(
+      <button
+        key="picked"
+        type="button"
+        disabled={busy}
+        className={primaryBtn}
+        onClick={() => void act(() => api.markPickedUp(o.id))}
+      >
+        {t('order.markPickedUp')}
+      </button>,
+    )
+
+  if (o.side === 'recipient' && o.status === 'picked_up')
+    sections.push(
+      <form
+        key="receive"
+        className={box}
+        onSubmit={submit(async () =>
+          api.receive(
+            o.id,
+            { qty_received: Number(received), condition },
+            photo ? await compressPhoto(photo) : null,
+          ),
+        )}
+      >
+        <h3 className="font-semibold">{t('order.receive')}</h3>
+        <label className="block space-y-1">
+          <span>{t('order.qtyReceived', { unit })}</span>
+          <input
+            className={input}
+            type="number"
+            inputMode="decimal"
+            min="0"
+            max={o.qty_accepted ?? undefined}
+            step="any"
+            required
+            value={received}
+            onChange={(e) => setReceived(e.target.value)}
+          />
+        </label>
+        <fieldset className="space-y-2">
+          <legend>{t('order.condition')}</legend>
+          {CONDITIONS.map((c) => (
+            <label key={c} className="flex items-center gap-2">
+              <input type="radio" checked={condition === c} onChange={() => setCondition(c)} />
+              {t(`condition.${c}`)}
+            </label>
+          ))}
+        </fieldset>
+        <label className="block space-y-1">
+          <span>{t('order.photo')}</span>
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        <button type="submit" disabled={busy} className={primaryBtn}>
+          {t('order.confirmReceived')}
+        </button>
+      </form>,
+    )
+
+  const canCancel =
+    CANCELLABLE.has(o.status) &&
+    (o.side === 'recipient' || (o.side === 'donor' && o.status !== 'requested'))
+  if (canCancel)
+    sections.push(
+      <form key="cancel" className={box} onSubmit={submit(() => api.cancelOrder(o.id, reason))}>
+        <label className="block space-y-1">
+          <span>{t('order.cancelReason')}</span>
+          <input
+            className={input}
+            required
+            minLength={2}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        <button type="submit" disabled={busy} className="text-red-800 underline">
+          {t('order.cancel')}
+        </button>
+      </form>,
+    )
+
+  if (o.side === 'admin' && o.status === 'disputed')
+    sections.push(
+      <form key="resolve" className={box} onSubmit={submit(() => api.resolveOrder(o.id, note))}>
+        <label className="block space-y-1">
+          <span>{t('order.resolution')}</span>
+          <textarea
+            className={input}
+            required
+            minLength={2}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </label>
+        <button type="submit" disabled={busy} className={primaryBtn}>
+          {t('order.resolve')}
+        </button>
+      </form>,
+    )
+
+  const qtyLine =
+    o.qty_accepted === null
+      ? t('order.qtyRequested', { qty: digits(String(o.qty_requested)), unit })
+      : t('order.qtyAccepted', { qty: digits(String(o.qty_accepted)), unit })
+  return (
+    <div className="space-y-4">
+      {header}
+      <div>
+        <h2 className="text-xl font-semibold">{o.listing_title}</h2>
+        <p className="font-semibold text-green-800">{t(`orderStatus.${o.status}`)}</p>
+      </div>
+      <div className="space-y-1 text-sm text-gray-700">
+        <p>
+          {qtyLine} ·{' '}
+          {o.unit_price === 0
+            ? t('listing.free')
+            : t('listing.perUnit', { price: digits(`৳${o.unit_price}`), unit })}
+        </p>
+        <p>
+          {o.donor_name_bn} → {o.recipient_name_bn}
+        </p>
+        <p>{t('listing.until', { time: fmtTime(o.deadline) })}</p>
+        {o.transport_agreed_at && o.transport_mode && (
+          <p>
+            {t(`delivery.${o.transport_mode}`)} · {digits(`৳${o.transport_cost}`)}
+            {o.rider_name && ` · ${o.rider_name}`}
+            {o.rider_phone && ` · ${digits(o.rider_phone)}`}
+          </p>
+        )}
+        {o.qty_received !== null && o.condition && (
+          <p>
+            {t('order.qtyReceived', { unit })}: {digits(String(o.qty_received))} ·{' '}
+            {t(`condition.${o.condition}`)}
+          </p>
+        )}
+        {o.receipt_photo_url && (
+          <a href={o.receipt_photo_url} target="_blank" rel="noreferrer" className="underline">
+            {t('order.photo')}
+          </a>
+        )}
+        {o.cancel_reason && <p>{t('order.reasonShown', { reason: o.cancel_reason })}</p>}
+        {o.resolution_note && <p>{t('order.resolutionShown', { note: o.resolution_note })}</p>}
+      </div>
+
+      {o.donor_contact && o.recipient_contact ? (
+        <div className={`${box} grid grid-cols-1 gap-4`}>
+          {o.side !== 'donor' && <ContactCard title={t('order.donor')} c={o.donor_contact} />}
+          {o.side !== 'recipient' && (
+            <ContactCard title={t('order.recipient')} c={o.recipient_contact} />
+          )}
+        </div>
+      ) : (
+        <p className="text-sm text-gray-500">{t('order.contactHidden')}</p>
+      )}
+
+      {sections}
+      {o.side !== 'admin' && <Messages orderId={o.id} />}
+    </div>
+  )
+}

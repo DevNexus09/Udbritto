@@ -35,7 +35,7 @@
     "note_required": "Please write a reason",
     "forbidden": "You don't have permission",
     "too_many_docs": "At most 10 documents",
-    "invalid_transition": "Not allowed in this state",
+    "invalid_transition": "This step is not possible right now",
     "org_suspended": "Organization is suspended",
     "manager_only": "Only a manager can do this",
     "not_found": "Not found",
@@ -54,7 +54,16 @@
     "ai_failed": "Could not read the message. Please fill in the form yourself.",
     "window_invalid": "The end time must be after the start time",
     "window_past": "The end time has already passed",
-    "restaurant_ingredients_only": "Restaurants can only request ingredients"
+    "restaurant_ingredients_only": "Restaurants can only request ingredients",
+    "not_enough_left": "Not enough left. Someone may have just requested it.",
+    "own_listing": "You cannot request your own listing",
+    "not_eligible": "Cooked meals go to NGOs, orphanages and community kitchens only",
+    "wrong_side": "The other side has to do this",
+    "qty_above_requested": "That is more than they asked for",
+    "qty_above_accepted": "That is more than was agreed",
+    "listing_closed": "This listing has closed",
+    "no_proposal": "Nobody has proposed transport yet",
+    "own_proposal": "The other side has to agree to your proposal"
   },
   "nav": {
     "back": "← Back"
@@ -115,7 +124,8 @@
     "noDocs": "No documents uploaded",
     "approve": "Approve",
     "reject": "Reject",
-    "suspend": "Suspend"
+    "suspend": "Suspend",
+    "disputes": "Disputes"
   },
   "listing": {
     "mine": "My offers",
@@ -235,5 +245,69 @@
     "open": "Open",
     "closed": "Closed",
     "expired": "Expired"
+  },
+  "orderStatus": {
+    "requested": "Requested",
+    "accepted": "Accepted",
+    "transport_agreed": "Transport agreed",
+    "ready_for_pickup": "Ready for pickup",
+    "picked_up": "Picked up",
+    "completed": "Completed",
+    "declined": "Declined",
+    "cancelled": "Cancelled",
+    "disputed": "Disputed",
+    "resolved": "Resolved"
+  },
+  "delivery": {
+    "self": "We collect it ourselves",
+    "rider": "Hired rider",
+    "restaurant_delivery": "Restaurant delivers"
+  },
+  "condition": {
+    "ok": "OK",
+    "concerns": "Some concerns",
+    "unsafe": "Unsafe – do not serve"
+  },
+  "order": {
+    "request": "Request",
+    "mine": "My orders",
+    "none": "No orders yet",
+    "past": "Past orders",
+    "messages": "Messages",
+    "send": "Send",
+    "from": {
+      "donor": "Restaurant",
+      "recipient": "Recipient"
+    },
+    "acceptQty": "Quantity to give ({{unit}})",
+    "accept": "Accept",
+    "decline": "Decline",
+    "transport": "Transport",
+    "theyProposed": "They proposed",
+    "youProposed": "You proposed",
+    "agreeTransport": "Agree to this transport",
+    "cost": "Transport cost (৳)",
+    "riderName": "Rider name",
+    "riderPhone": "Rider phone",
+    "propose": "Propose transport",
+    "counterPropose": "Propose something else",
+    "markReady": "Food is ready for pickup",
+    "markPickedUp": "Food has been picked up",
+    "receive": "Confirm what arrived",
+    "qtyReceived": "Quantity received ({{unit}})",
+    "condition": "Condition on arrival",
+    "photo": "Photo (optional)",
+    "confirmReceived": "Confirm received",
+    "cancelReason": "Reason for cancelling",
+    "cancel": "Cancel order",
+    "resolution": "Resolution note",
+    "resolve": "Mark resolved",
+    "qtyRequested": "Requested {{qty}} {{unit}}",
+    "qtyAccepted": "Accepted {{qty}} {{unit}}",
+    "reasonShown": "Reason: {{reason}}",
+    "resolutionShown": "Admin: {{note}}",
+    "donor": "Restaurant",
+    "recipient": "Recipient",
+    "contactHidden": "The exact address and phone number are shared once the restaurant accepts."
   }
 }

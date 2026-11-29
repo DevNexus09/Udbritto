@@ -39,7 +39,10 @@ async def restaurant_org(org: Org = Depends(trading_org)) -> Org:
 def _state(listing: Listing, now: datetime) -> ListingState:
     if listing.status != "active":
         return listing.status  # type: ignore[return-value]
-    return "expired" if listing.deadline <= now else "active"
+    if listing.deadline <= now:
+        return "expired"
+    # Computed, not stored: cancelling an order gives portions back without a status flip.
+    return "fully_claimed" if listing.qty_remaining <= 0 else "active"
 
 
 def _out(listing: Listing, now: datetime) -> ListingOut:

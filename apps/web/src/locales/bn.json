@@ -35,7 +35,7 @@
     "note_required": "কারণ লিখুন",
     "forbidden": "আপনার অনুমতি নেই",
     "too_many_docs": "সর্বোচ্চ ১০টি কাগজপত্র",
-    "invalid_transition": "এই অবস্থায় এটি করা যাবে না",
+    "invalid_transition": "এই ধাপ এখন সম্ভব নয়",
     "org_suspended": "প্রতিষ্ঠান স্থগিত",
     "manager_only": "শুধু ম্যানেজার পারবেন",
     "not_found": "পাওয়া যায়নি",
@@ -54,7 +54,16 @@
     "ai_failed": "বার্তাটি পড়া যায়নি। অনুগ্রহ করে নিজে ফর্ম পূরণ করুন।",
     "window_invalid": "শেষের সময় শুরুর সময়ের পরে হতে হবে",
     "window_past": "শেষের সময় পার হয়ে গেছে",
-    "restaurant_ingredients_only": "রেস্তোরাঁ শুধু উপকরণ চাইতে পারে"
+    "restaurant_ingredients_only": "রেস্তোরাঁ শুধু উপকরণ চাইতে পারে",
+    "not_enough_left": "যথেষ্ট বাকি নেই। হয়তো কেউ এইমাত্র অনুরোধ করেছে।",
+    "own_listing": "নিজের অফারে অনুরোধ করা যায় না",
+    "not_eligible": "রান্না করা খাবার শুধু এনজিও, এতিমখানা ও কমিউনিটি কিচেনের জন্য",
+    "wrong_side": "এটা অন্য পক্ষকে করতে হবে",
+    "qty_above_requested": "অনুরোধের চেয়ে বেশি",
+    "qty_above_accepted": "ঠিক করা পরিমাণের চেয়ে বেশি",
+    "listing_closed": "এই অফার বন্ধ হয়ে গেছে",
+    "no_proposal": "এখনো কেউ যাতায়াতের প্রস্তাব দেয়নি",
+    "own_proposal": "আপনার প্রস্তাবে অন্য পক্ষকে রাজি হতে হবে"
   },
   "nav": {
     "back": "← ফিরে যান"
@@ -115,7 +124,8 @@
     "noDocs": "কোনো কাগজপত্র আপলোড হয়নি",
     "approve": "অনুমোদন",
     "reject": "বাতিল",
-    "suspend": "স্থগিত"
+    "suspend": "স্থগিত",
+    "disputes": "বিরোধ"
   },
   "listing": {
     "mine": "আমার অফার",
@@ -235,5 +245,69 @@
     "open": "খোলা",
     "closed": "বন্ধ",
     "expired": "মেয়াদ শেষ"
+  },
+  "orderStatus": {
+    "requested": "অনুরোধ করা হয়েছে",
+    "accepted": "গৃহীত",
+    "transport_agreed": "যাতায়াত ঠিক হয়েছে",
+    "ready_for_pickup": "নেওয়ার জন্য প্রস্তুত",
+    "picked_up": "নেওয়া হয়েছে",
+    "completed": "সম্পন্ন",
+    "declined": "প্রত্যাখ্যাত",
+    "cancelled": "বাতিল",
+    "disputed": "বিরোধ চলছে",
+    "resolved": "মীমাংসিত"
+  },
+  "delivery": {
+    "self": "আমরা নিজেরা নেব",
+    "rider": "ভাড়া করা রাইডার",
+    "restaurant_delivery": "রেস্তোরাঁ পৌঁছে দেবে"
+  },
+  "condition": {
+    "ok": "ঠিক আছে",
+    "concerns": "কিছু সমস্যা আছে",
+    "unsafe": "অনিরাপদ – পরিবেশন করবেন না"
+  },
+  "order": {
+    "request": "অনুরোধ করুন",
+    "mine": "আমার অর্ডার",
+    "none": "এখনো কোনো অর্ডার নেই",
+    "past": "আগের অর্ডার",
+    "messages": "বার্তা",
+    "send": "পাঠান",
+    "from": {
+      "donor": "রেস্তোরাঁ",
+      "recipient": "গ্রহীতা"
+    },
+    "acceptQty": "কতটুকু দেবেন ({{unit}})",
+    "accept": "গ্রহণ করুন",
+    "decline": "প্রত্যাখ্যান করুন",
+    "transport": "যাতায়াত",
+    "theyProposed": "তারা প্রস্তাব দিয়েছে",
+    "youProposed": "আপনি প্রস্তাব দিয়েছেন",
+    "agreeTransport": "এই যাতায়াতে রাজি",
+    "cost": "যাতায়াত খরচ (৳)",
+    "riderName": "রাইডারের নাম",
+    "riderPhone": "রাইডারের ফোন",
+    "propose": "যাতায়াতের প্রস্তাব দিন",
+    "counterPropose": "অন্য প্রস্তাব দিন",
+    "markReady": "খাবার নেওয়ার জন্য প্রস্তুত",
+    "markPickedUp": "খাবার নেওয়া হয়েছে",
+    "receive": "কী পৌঁছেছে নিশ্চিত করুন",
+    "qtyReceived": "পাওয়া পরিমাণ ({{unit}})",
+    "condition": "পৌঁছানোর সময় অবস্থা",
+    "photo": "ছবি (ঐচ্ছিক)",
+    "confirmReceived": "পেয়েছি নিশ্চিত করুন",
+    "cancelReason": "বাতিলের কারণ",
+    "cancel": "অর্ডার বাতিল করুন",
+    "resolution": "মীমাংসার নোট",
+    "resolve": "মীমাংসিত করুন",
+    "qtyRequested": "অনুরোধ {{qty}} {{unit}}",
+    "qtyAccepted": "গৃহীত {{qty}} {{unit}}",
+    "reasonShown": "কারণ: {{reason}}",
+    "resolutionShown": "অ্যাডমিন: {{note}}",
+    "donor": "রেস্তোরাঁ",
+    "recipient": "গ্রহীতা",
+    "contactHidden": "রেস্তোরাঁ গ্রহণ করলে সঠিক ঠিকানা ও ফোন নম্বর দেখানো হবে।"
   }
 }

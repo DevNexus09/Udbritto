@@ -90,6 +90,11 @@ export function Home() {
             {t('browse.title')}
           </Link>
           {org?.verification_status === 'approved' && (
+            <Link to="/orders" className={secondaryLink}>
+              {t('order.mine')}
+            </Link>
+          )}
+          {org?.verification_status === 'approved' && (
             <Link to="/needs" className={secondaryLink}>
               {t('need.title')}
             </Link>

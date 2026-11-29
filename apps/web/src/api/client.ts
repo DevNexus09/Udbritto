@@ -142,6 +142,73 @@ export type Need = NeedIn & {
 }
 export type NearNeed = Need & OrgInfo & { distance_km: number }
 
+export type OrderStatus =
+  | 'requested'
+  | 'accepted'
+  | 'transport_agreed'
+  | 'ready_for_pickup'
+  | 'picked_up'
+  | 'completed'
+  | 'declined'
+  | 'cancelled'
+  | 'disputed'
+  | 'resolved'
+export const DELIVERY_MODES = ['self', 'rider', 'restaurant_delivery'] as const
+export const CONDITIONS = ['ok', 'concerns', 'unsafe'] as const
+export type DeliveryMode = (typeof DELIVERY_MODES)[number]
+export type Condition = (typeof CONDITIONS)[number]
+export type Contact = {
+  name_bn: string
+  address: string
+  lat: number
+  lng: number
+  phones: string[]
+}
+export type Order = {
+  id: string
+  listing_id: string
+  listing_title: string
+  kind: Kind
+  unit: Unit
+  deadline: string
+  donor_org_id: string
+  donor_name_bn: string
+  recipient_org_id: string
+  recipient_name_bn: string
+  side: 'donor' | 'recipient' | 'admin'
+  status: OrderStatus
+  qty_requested: number
+  qty_accepted: number | null
+  unit_price: number
+  accepted_at: string | null
+  transport_mode: DeliveryMode | null
+  transport_cost: number | null
+  rider_name: string | null
+  rider_phone: string | null
+  transport_proposed_by: string | null
+  transport_agreed_at: string | null
+  picked_up_at: string | null
+  qty_received: number | null
+  condition: Condition | null
+  received_at: string | null
+  cancel_reason: string | null
+  cancelled_by: string | null
+  resolution_note: string | null
+  created_at: string
+}
+export type OrderDetail = Order & {
+  donor_contact: Contact | null // null until the donor accepts
+  recipient_contact: Contact | null
+  receipt_photo_url: string | null
+}
+export type TransportIn = {
+  mode: DeliveryMode
+  cost: number
+  rider_name: string | null
+  rider_phone: string | null
+}
+export type Message = { id: number; side: 'donor' | 'recipient'; body: string; created_at: string }
+
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
@@ -264,4 +331,41 @@ export const api = {
   myNeeds: () => request<Need[]>('/needs/mine'),
   closeNeed: (id: string) => post<Need>(`/needs/${id}/close`),
   needsNear: () => request<NearNeed[]>('/needs/near'),
+
+  createOrder: (listing_id: string, qty: number) =>
+    post<OrderDetail>('/orders', { listing_id, qty }),
+  myOrders: () => request<Order[]>('/orders'),
+  order: (id: string) => request<OrderDetail>(`/orders/${id}`),
+  acceptOrder: (id: string, qty: number) => post<OrderDetail>(`/orders/${id}/accept`, { qty }),
+  declineOrder: (id: string, reason: string) =>
+    post<OrderDetail>(`/orders/${id}/decline`, { reason: reason || null }),
+  cancelOrder: (id: string, reason: string) =>
+    post<OrderDetail>(`/orders/${id}/cancel`, { reason }),
+  proposeTransport: (id: string, body: TransportIn) =>
+    post<OrderDetail>(`/orders/${id}/transport`, body),
+  acceptTransport: (id: string) => post<OrderDetail>(`/orders/${id}/transport/accept`),
+  markReady: (id: string) => post<OrderDetail>(`/orders/${id}/ready`),
+  markPickedUp: (id: string) => post<OrderDetail>(`/orders/${id}/picked-up`),
+  async receive(
+    id: string,
+    body: { qty_received: number; condition: Condition },
+    photo: Blob | null,
+  ): Promise<OrderDetail> {
+    let key: string | null = null
+    if (photo) {
+      const up = await post<{ key: string; upload_url: string }>(`/orders/${id}/photo`, {
+        content_type: photo.type,
+      })
+      await putToR2(up.upload_url, photo)
+      key = up.key
+    }
+    return post<OrderDetail>(`/orders/${id}/receive`, { ...body, photo: key })
+  },
+  messages: (id: string, after: number) =>
+    request<Message[]>(`/orders/${id}/messages?after=${after}`),
+  sendMessage: (id: string, body: string) => post<Message>(`/orders/${id}/messages`, { body }),
+
+  adminOrders: (status: OrderStatus) => request<Order[]>(`/admin/orders?status=${status}`),
+  resolveOrder: (id: string, note: string) =>
+    post<OrderDetail>(`/admin/orders/${id}/resolve`, { note }),
 }

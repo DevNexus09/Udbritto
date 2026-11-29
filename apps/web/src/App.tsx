@@ -12,11 +12,14 @@ const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, n
   lazy(() => load().then((m) => ({ default: m[name] })))
 const Admin = page(() => import('./routes/Admin'), 'Admin')
 const AdminOrg = page(() => import('./routes/AdminOrg'), 'AdminOrg')
+const AdminDisputes = page(() => import('./routes/AdminDisputes'), 'AdminDisputes')
 const Browse = page(() => import('./routes/Browse'), 'Browse')
 const ListingEditor = page(() => import('./routes/ListingEditor'), 'ListingEditor')
 const MyListings = page(() => import('./routes/MyListings'), 'MyListings')
 const Needs = page(() => import('./routes/Needs'), 'Needs')
 const NeedsNear = page(() => import('./routes/NeedsNear'), 'NeedsNear')
+const OrderDetail = page(() => import('./routes/OrderDetail'), 'OrderDetail')
+const Orders = page(() => import('./routes/Orders'), 'Orders')
 const Onboarding = page(() => import('./routes/Onboarding'), 'Onboarding')
 
 function Shell() {
@@ -46,6 +49,9 @@ function Shell() {
               <Route path="/listings/:id/edit" element={<ListingEditor />} />
               <Route path="/needs" element={<Needs />} />
               <Route path="/needs/near" element={<NeedsNear />} />
+              <Route path="/orders" element={<Orders />} />
+              <Route path="/orders/:id" element={<OrderDetail />} />
+              <Route path="/admin/disputes" element={<AdminDisputes />} />
             </Routes>
           </Suspense>
         ) : (

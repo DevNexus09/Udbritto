@@ -200,3 +200,73 @@ class Need(Base):
     transport_modes: Mapped[list[str]] = mapped_column(ARRAY(String(10)), default=list)
     status: Mapped[str] = mapped_column(String(8), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+ORDER_STATUSES = (
+    "requested",
+    "accepted",
+    "transport_agreed",
+    "ready_for_pickup",
+    "picked_up",
+    "completed",
+    "declined",
+    "cancelled",
+    "disputed",
+    "resolved",
+)
+CONDITIONS = ("ok", "concerns", "unsafe")
+DELIVERY_MODES = ("self", "rider", "restaurant_delivery")
+
+
+class Order(Base):
+    """One recipient's request for one listing. Phase 6 links split pickups with a group id."""
+
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(f"status IN {ORDER_STATUSES}", name="status"),
+        CheckConstraint(f"condition IN {CONDITIONS}", name="condition"),
+        CheckConstraint(f"transport_mode IN {DELIVERY_MODES}", name="transport_mode"),
+        CheckConstraint("qty_requested > 0", name="qty_requested"),
+        CheckConstraint("qty_accepted > 0 AND qty_accepted <= qty_requested", name="qty_accepted"),
+        CheckConstraint("qty_received >= 0", name="qty_received"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    listing_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("listings.id"), index=True)
+    recipient_org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(16), default="requested", index=True)
+    qty_requested: Mapped[float]
+    qty_accepted: Mapped[float | None]
+    unit_price: Mapped[int]  # price_per_unit when requested, so later edits don't change it
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Transport agreement: one side proposes, the other accepts; a counter-proposal overwrites.
+    transport_mode: Mapped[str | None] = mapped_column(String(20))
+    transport_cost: Mapped[int | None]  # taka, paid between the two orgs, never through us
+    rider_name: Mapped[str | None] = mapped_column(String(100))
+    rider_phone: Mapped[str | None] = mapped_column(String(16))
+    transport_proposed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"))
+    transport_proposed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    transport_agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    qty_received: Mapped[float | None]
+    condition: Mapped[str | None] = mapped_column(String(10))
+    receipt_photo: Mapped[str | None] = mapped_column(String(200))  # private-bucket key
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(String(500))
+    cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"))
+    resolution_note: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OrderMessage(Base):
+    __tablename__ = "order_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
