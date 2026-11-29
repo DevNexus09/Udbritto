@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { api, ApiError, type AiDraft, type Listing } from '../api/client'
 import { useAuth } from '../auth'
 import { AiPaste, type Parsed } from '../components/AiPaste'
@@ -23,7 +23,9 @@ export function ListingEditor() {
   const navigate = useNavigate()
   const [existing, setExisting] = useState<Listing | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [parsed, setParsed] = useState<Parsed | null>(null)
+  // A draft handed over by the assistant opens pre-filled, exactly like a pasted one.
+  const handed = (useLocation().state as { parsed?: Parsed } | null)?.parsed
+  const [parsed, setParsed] = useState<Parsed | null>(handed ?? null)
   const [parseCount, setParseCount] = useState(0) // remounts the form with each new draft
 
   useEffect(() => {
@@ -91,7 +93,7 @@ export function ListingEditor() {
             }
             submitLabel={t('listing.publish')}
             onSubmit={async (body) => {
-              await api.createListing(body)
+              await api.createListing(body, parsed?.parse_id)
               done()
             }}
           />

@@ -1,13 +1,28 @@
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user
-from app.models import User
+from app.models import (
+    AssistantMessage,
+    AuditLog,
+    Notification,
+    Order,
+    OrderMessage,
+    Org,
+    OtpCode,
+    PushSubscription,
+    RefreshToken,
+    User,
+)
+from app.schemas.orgs import OrgOut
 from app.services import auth
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -116,3 +131,69 @@ async def logout(
 @router.get("/me")
 async def me(user: User = Depends(current_user)) -> UserOut:
     return _user_out(user)
+
+
+@router.get("/me/export")
+async def export_me(
+    user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    """Everything stored about the caller as a person (PLAN Phase 9 privacy)."""
+
+    async def rows(*cols: Any, where: Any) -> list[dict[str, Any]]:
+        q = select(*cols).where(where).order_by(cols[-1])
+        return [dict(r._mapping) for r in (await db.execute(q)).all()]
+
+    org = await db.get(Org, user.org_id) if user.org_id else None
+    return {
+        "user": {
+            "id": user.id,
+            "phone": user.phone,
+            "locale": user.locale,
+            "role": user.role,
+            "muted": user.muted,
+            "created_at": user.created_at,
+        },
+        "org": OrgOut.model_validate(org).model_dump() if org else None,
+        "orders_created": await rows(
+            Order.id, Order.status, Order.created_at, where=Order.created_by == user.id
+        ),
+        "order_messages": await rows(
+            OrderMessage.order_id,
+            OrderMessage.body,
+            OrderMessage.created_at,
+            where=OrderMessage.user_id == user.id,
+        ),
+        "assistant_messages": await rows(
+            AssistantMessage.role,
+            AssistantMessage.content,
+            AssistantMessage.created_at,
+            where=AssistantMessage.user_id == user.id,
+        ),
+        "notifications": await rows(
+            Notification.type,
+            Notification.payload,
+            Notification.created_at,
+            where=Notification.user_id == user.id,
+        ),
+        "push_devices": await db.scalar(
+            select(func.count()).where(PushSubscription.user_id == user.id)
+        ),
+    }
+
+
+@router.delete("/me", status_code=204)
+async def delete_me(
+    response: Response, user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+) -> None:
+    """Delete the caller's personal data. The org and its order history stay (business records),
+    so the user row is anonymised instead of dropped: orders and messages still point at it."""
+    for model in (RefreshToken, PushSubscription, Notification, AssistantMessage):
+        await db.execute(delete(model).where(model.user_id == user.id))
+    await db.execute(delete(OtpCode).where(OtpCode.phone == user.phone))
+    db.add(AuditLog(actor_id=user.id, action="user.delete", entity_id=str(user.id), detail={}))
+    # Frees the phone number so the person can sign up again later.
+    user.phone = f"x{uuid.uuid4().hex[:15]}"
+    user.org_id, user.role, user.muted = None, None, []
+    user.deleted_at = datetime.now(UTC)
+    await db.commit()
+    response.delete_cookie(REFRESH_COOKIE, path=COOKIE_PATH)

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Navigate } from 'react-router'
+import { Link, Navigate } from 'react-router'
 import { api, ApiError } from '../api/client'
 import { useAuth } from '../auth'
 
@@ -104,6 +104,16 @@ export function Login() {
           {t('login.changeNumber')}
         </button>
       )}
+      <p className="text-sm text-gray-600">
+        {t('legal.agree')}{' '}
+        <Link to="/terms" className="text-green-800 underline">
+          {t('legal.terms')}
+        </Link>
+        {' · '}
+        <Link to="/privacy" className="text-green-800 underline">
+          {t('legal.privacy')}
+        </Link>
+      </p>
     </form>
   )
 }

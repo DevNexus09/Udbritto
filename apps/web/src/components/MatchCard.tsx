@@ -1,0 +1,76 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router'
+import { api, ApiError, type Match } from '../api/client'
+import { digits, fmtTime } from '../i18n'
+import { errorBox } from '../ui'
+
+/** One suggested match: a single offer or a two-restaurant split pickup, requested in one tap. */
+export function MatchCard({ match: m, unit }: { match: Match; unit: string }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const taka = (n: number) => digits(`৳${n}`)
+
+  async function request() {
+    setBusy(true)
+    setError(null)
+    try {
+      const orders = await api.createGroupOrder(
+        m.parts.map((p) => ({ listing_id: p.listing_id, qty: p.qty })),
+      )
+      navigate(orders.length === 1 ? `/orders/${orders[0].id}` : '/orders')
+    } catch (e) {
+      setError(e instanceof ApiError ? e.code : 'unknown')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <article className="space-y-2 rounded-xl border border-green-200 bg-green-50/40 p-3">
+      {m.parts.length > 1 && (
+        <p className="text-sm font-semibold text-green-900">{t('match.split')}</p>
+      )}
+      {m.parts.map((p) => (
+        <div key={p.listing_id} className="text-sm">
+          <p className="font-semibold">
+            {p.title_bn} · {p.org_name_bn}
+          </p>
+          <p className="text-gray-700">
+            {digits(String(p.qty))} {t(`unit.${unit}`)} ×{' '}
+            {p.unit_price === 0 ? t('need.donationOnly') : taka(p.unit_price)} ·{' '}
+            {fmtTime(p.deadline)}
+          </p>
+        </div>
+      ))}
+      <p className="text-sm text-gray-700">
+        {t('match.food', { amount: taka(m.food_cost) })} ·{' '}
+        {t('match.transport', {
+          mode: t(`mode.${m.transport_mode}`),
+          amount: taka(m.transport_cost),
+        })}
+      </p>
+      <p className="font-semibold">
+        {t('match.total', {
+          amount: taka(m.total_cost),
+          minutes: digits(String(m.minutes)),
+        })}
+      </p>
+      <p className="text-xs text-gray-500">{t('match.estimate')}</p>
+      {error && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => void request()}
+        disabled={busy}
+        className="w-full rounded-xl bg-green-700 py-2 font-semibold text-white disabled:opacity-60"
+      >
+        {t('match.request')}
+      </button>
+    </article>
+  )
+}

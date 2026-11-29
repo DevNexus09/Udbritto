@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
@@ -43,6 +44,27 @@ class Settings(BaseSettings):
     # Switch to claude-haiku-5-5 only if it scores the same on tests/eval (PLAN §4).
     ai_model: str = "claude-opus-5-5"
     ai_parses_per_org_per_day: int = 30
+    assistant_messages_per_user_per_day: int = 40
+
+    # Web push (VAPID). Empty private key: push is skipped, the in-app bell still works.
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:admin@udbritto.invalid"
+    # Cloud Scheduler sends this in X-Job-Secret to /api/internal/jobs/*. Empty: jobs disabled.
+    jobs_secret: str = ""
+
+    # Platform fee: % of food value on completed sales only (never donations or transport).
+    # 0 during the pilot; the ledger is written either way, so turning it on is this one value.
+    fee_pct: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+
+    # Impact estimates (PLAN §1.5). Rough config values, shown as estimates in the UI.
+    impact_taka_per_portion: int = 100  # what a recipient would pay for a meal elsewhere
+    impact_taka_per_kg: int = 80  # same, for 1 kg of ingredients
+    impact_kg_per_portion: float = 0.4
+    impact_co2e_per_kg: float = 2.5  # kg CO2e avoided per kg of food not wasted
+
+    sentry_dsn: str = ""
+    rate_limit_per_minute: int = 300  # per client IP, all routes  # empty: error reporting off
 
     cors_origins: list[str] = ["http://localhost:5173"]
     # API and web app must share a site (e.g. api.udbritto.com + app.udbritto.com) for Lax.
@@ -59,4 +81,10 @@ def get_settings() -> Settings:
         raise RuntimeError("COOKIE_SECURE must be true in production")
     if s.env == "prod" and not (s.r2_access_key_id and s.r2_secret_access_key):
         raise RuntimeError("Set R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in production")
+    if s.env == "prod" and not (s.vapid_private_key and s.vapid_public_key):
+        raise RuntimeError("Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY in production")
+    if s.env == "prod" and len(s.jobs_secret) < 32:
+        raise RuntimeError("Set JOBS_SECRET (32+ chars) in production")
+    if s.env == "prod" and any("localhost" in o or o == "*" for o in s.cors_origins):
+        raise RuntimeError("CORS_ORIGINS must list only the production web origin")
     return s

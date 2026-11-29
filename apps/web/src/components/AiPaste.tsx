@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { api, ApiError, type AiDraft } from '../api/client'
 import { errorBox, input } from '../ui'
 
-export type Parsed = { draft: AiDraft; cap: string | null; clamped: boolean }
+// parse_id is absent for drafts handed over by the assistant (they aren't parser calls).
+export type Parsed = { parse_id?: number; draft: AiDraft; cap: string | null; clamped: boolean }
 
 // The AI only fills the form; the manager still reviews and publishes it.
 export function AiPaste({ onParsed }: { onParsed: (p: Parsed) => void }) {

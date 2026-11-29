@@ -21,7 +21,7 @@ async def current_user(
     except AuthError as e:
         raise HTTPException(e.status, e.code) from e
     user = await db.get(User, user_id)
-    if user is None:
+    if user is None or user.deleted_at is not None:  # a deleted account's live token dies too
         raise HTTPException(401, "invalid_token")
     return user
 

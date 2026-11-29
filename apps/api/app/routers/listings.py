@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps import current_user, trading_org
-from app.models import Listing, Org, User
+from app.models import AuditLog, Listing, Org, User
 from app.schemas.listings import (
     BrowseOut,
     ListingIn,
@@ -17,6 +17,7 @@ from app.schemas.listings import (
     PhotoUploadOut,
     SafetyRuleOut,
 )
+from app.services.notify import alert_needs
 from app.services.safety_rules import (
     BASE,
     STORAGE_FOR_KIND,
@@ -81,7 +82,7 @@ async def _check(
 
 
 def _fields(body: ListingIn) -> dict[str, object]:
-    return body.model_dump(exclude={"hygiene_ok"})
+    return body.model_dump(exclude={"hygiene_ok", "ai_parse_id"})
 
 
 @router.get("/rules")
@@ -115,10 +116,17 @@ async def create_listing(
 ) -> ListingOut:
     now = datetime.now(UTC)
     await _check(db, org, body, now, now)
-    listing = Listing(org_id=org.id, qty_remaining=body.quantity, **_fields(body))
+    if body.ai_parse_id is not None:  # must be this org's own parse, or the edit-rate lies
+        log = await db.get(AuditLog, body.ai_parse_id)
+        if log is None or (log.action, log.entity_id) != ("ai.parse_listing", str(org.id)):
+            raise HTTPException(422, "invalid_ai_parse")
+    listing = Listing(
+        org_id=org.id, qty_remaining=body.quantity, ai_parse_id=body.ai_parse_id, **_fields(body)
+    )
     db.add(listing)
     await db.commit()
     await db.refresh(listing)
+    await alert_needs(db, listing, org)
     return _out(listing, now)
 
 

@@ -104,6 +104,14 @@ export function Home() {
               {t('need.near')}
             </Link>
           )}
+          {org?.type === 'restaurant' && org.verification_status === 'approved' && (
+            <Link to="/invoices" className={secondaryLink}>
+              {t('invoice.title')}
+            </Link>
+          )}
+          <Link to="/impact" className={secondaryLink}>
+            {t('impact.title')}
+          </Link>
         </nav>
       )}
 
@@ -113,13 +121,18 @@ export function Home() {
         </Link>
       )}
 
-      <button
-        type="button"
-        onClick={() => void logout()}
-        className="rounded-xl border border-gray-300 px-4 py-2"
-      >
-        {t('home.logout')}
-      </button>
+      <div className="flex flex-wrap items-center gap-4">
+        <button
+          type="button"
+          onClick={() => void logout()}
+          className="rounded-xl border border-gray-300 px-4 py-3"
+        >
+          {t('home.logout')}
+        </button>
+        <Link to="/account" className="py-3 text-green-800 underline">
+          {t('account.title')}
+        </Link>
+      </div>
     </div>
   )
 }

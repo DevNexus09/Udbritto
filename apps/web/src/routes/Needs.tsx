@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Navigate } from 'react-router'
+import { Link, Navigate, useLocation } from 'react-router'
 import {
   api,
   ApiError,
@@ -8,11 +8,14 @@ import {
   MODES,
   UNITS,
   type Kind,
+  type Match,
   type Mode,
   type Need,
+  type NeedDraft,
   type Unit,
 } from '../api/client'
 import { useAuth } from '../auth'
+import { MatchCard } from '../components/MatchCard'
 import { digits, fmtTime, fromLocal, toLocal } from '../i18n'
 import { errorBox, input, primaryBtn } from '../ui'
 
@@ -38,20 +41,55 @@ export function NeedCard({ need: n, children }: { need: Need; children?: ReactNo
   )
 }
 
+function NeedMatches({ need }: { need: Need }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [matches, setMatches] = useState<Match[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  function toggle() {
+    setOpen((o) => !o)
+    if (!matches)
+      api
+        .needMatches(need.id)
+        .then(setMatches, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+  }
+  return (
+    <div className="space-y-2">
+      <button type="button" onClick={toggle} className="font-semibold text-green-800 underline">
+        {t(open ? 'match.hide' : 'match.show')}
+      </button>
+      {open && error && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+      {open && !matches && !error && <p className="text-gray-500">{t('loading')}</p>}
+      {open && matches?.length === 0 && <p className="text-gray-600">{t('match.none')}</p>}
+      {open &&
+        matches?.map((m) => (
+          <MatchCard key={m.parts.map((p) => p.listing_id).join()} match={m} unit={need.unit} />
+        ))}
+    </div>
+  )
+}
+
 export function Needs() {
   const { t } = useTranslation()
   const { user } = useAuth()
+  // The assistant can hand over a draft; the user still reviews it and taps "post".
+  const draft = (useLocation().state as { needDraft?: NeedDraft } | null)?.needDraft
   const [needs, setNeeds] = useState<Need[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const [category, setCategory] = useState<Kind>('cooked_meal')
-  const [what, setWhat] = useState('')
-  const [quantity, setQuantity] = useState('')
-  const [unit, setUnit] = useState<Unit>('portion')
-  const [budget, setBudget] = useState('0')
+  const [category, setCategory] = useState<Kind>(draft?.category ?? 'cooked_meal')
+  const [what, setWhat] = useState(draft?.what ?? '')
+  const [quantity, setQuantity] = useState(draft ? String(draft.quantity) : '')
+  const [unit, setUnit] = useState<Unit>(draft?.unit ?? 'portion')
+  const [budget, setBudget] = useState(String(draft?.max_budget_total ?? 0))
   const [start, setStart] = useState(() => toLocal(new Date().toISOString()))
-  const [end, setEnd] = useState('')
+  const [end, setEnd] = useState(draft ? toLocal(draft.window_end) : '')
   const [modes, setModes] = useState<Mode[]>(['rickshaw'])
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
@@ -216,6 +254,7 @@ export function Needs() {
       {needs?.map((n) => (
         <NeedCard key={n.id} need={n}>
           <p className="text-sm">{t(`needState.${n.state}`)}</p>
+          {n.state === 'open' && <NeedMatches need={n} />}
           {n.state === 'open' && (
             <button
               type="button"

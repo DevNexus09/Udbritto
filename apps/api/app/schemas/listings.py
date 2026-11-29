@@ -31,6 +31,7 @@ class ListingIn(BaseModel):
     pickup_from: AwareDatetime
     deadline: AwareDatetime
     hygiene_ok: Literal[True]  # the donor declaration checkbox; the form can't submit without it
+    ai_parse_id: int | None = None  # set when published from an AI draft (create only)
 
 
 class ListingOut(BaseModel):

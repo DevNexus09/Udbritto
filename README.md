@@ -46,10 +46,12 @@ New migration after changing models: `uv run alembic revision --autogenerate -m 
 
 1. **Neon:** create a project with a `udbritto` database. Use the *pooled* connection string for Cloud Run and the *direct* one for migrations (`?ssl=require`).
 2. **Domains:** the refresh cookie is `SameSite=Lax`, so the web app and the API must share one registrable domain, e.g. `app.udbritto.com` (Cloudflare Pages) and `api.udbritto.com` (Cloud Run domain mapping). A `*.pages.dev` + `*.run.app` pair will **not** keep users logged in.
-3. **Cloud Run** service `udbritto-api` env vars: `ENV=prod`, `DATABASE_URL` (pooled), `JWT_SECRET`, `OTP_SECRET` (64 random chars each, e.g. `openssl rand -hex 32`), `COOKIE_SECURE=true`, `CORS_ORIGINS=["https://app.udbritto.com"]`, `ADMIN_PHONES=["+8801XXXXXXXXX"]`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_DOCS_BUCKET`.
+3. **Cloud Run** service `udbritto-api` env vars: `ENV=prod`, `DATABASE_URL` (pooled), `JWT_SECRET`, `OTP_SECRET` (64 random chars each, e.g. `openssl rand -hex 32`), `COOKIE_SECURE=true`, `CORS_ORIGINS=["https://app.udbritto.com"]`, `ADMIN_PHONES=["+8801XXXXXXXXX"]`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_DOCS_BUCKET`, plus the ones in the [runbook](docs/RUNBOOK.md#production-config-checklist).
 4. **Cloudflare R2:** a **private** bucket for verification docs (no public access), with a CORS rule allowing `PUT` and `Content-Type` from the web app origin (browsers upload straight to R2 with presigned URLs). Create an R2 API token scoped to that bucket.
 5. **Cloudflare Pages** project `udbritto` (direct upload).
 6. **GitHub:** add the secrets and variables listed at the top of `.github/workflows/deploy.yml`, then set the variable `DEPLOY_ENABLED=true`.
 
 Before real users: add an SMS gateway backend in `apps/api/app/services/sms.py` (only the dev console backend exists today).
+
+Production operations (remaining env vars, Cloud Scheduler, backups and the restore drill, fees and invoices, the weekly pilot review, privacy requests): [docs/RUNBOOK.md](docs/RUNBOOK.md). Printable Bangla onboarding guide: [docs/pilot-guide-bn.md](docs/pilot-guide-bn.md).
 # Udbritto

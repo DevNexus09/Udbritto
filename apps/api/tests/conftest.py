@@ -50,6 +50,12 @@ async def db() -> AsyncIterator[AsyncSession]:
         yield s
 
 
+@pytest.fixture(autouse=True)
+def _admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every test file shares one admin phone; don't depend on a local .env's ADMIN_PHONES.
+    monkeypatch.setattr(get_settings(), "admin_phones", ["+8801900000000"])
+
+
 @pytest.fixture
 def sms(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     sent: list[tuple[str, str]] = []

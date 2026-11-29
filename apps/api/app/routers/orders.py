@@ -20,6 +20,7 @@ from app.schemas.orders import (
     AcceptIn,
     Contact,
     DeclineIn,
+    GroupOrderIn,
     MessageIn,
     MessageOut,
     OrderDetailOut,
@@ -34,6 +35,8 @@ from app.schemas.orders import (
     TransportIn,
 )
 from app.services.auth import AuthError, normalize_phone
+from app.services.fees import record_fee
+from app.services.notify import notify
 from app.services.storage import presign_doc_upload, presign_doc_view
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -122,6 +125,14 @@ async def _view(db: AsyncSession, order_id: uuid.UUID, user: User) -> tuple[Orde
     return order, side
 
 
+async def _tell(db: AsyncSession, order: Order, type_: str, sender: Org) -> None:
+    """Notify the other party of a committed change made by `sender`."""
+    listing = await _get(db, Listing, order.listing_id)
+    to = listing.org_id if sender.id == order.recipient_org_id else order.recipient_org_id
+    payload = {"org": sender.name_bn, "title": listing.title_bn, "order_id": str(order.id)}
+    await notify(db, [to], type_, payload)
+
+
 def _require(order: Order, side: Side, allowed_sides: set[str], statuses: set[str]) -> None:
     if side not in allowed_sides:
         raise HTTPException(403, "wrong_side")
@@ -139,13 +150,10 @@ async def _release(db: AsyncSession, order: Order) -> None:
     )
 
 
-@router.post("", status_code=201)
-async def request_order(
-    body: OrderIn,
-    org: Org = Depends(trading_org),
-    user: User = Depends(current_user),
-    db: AsyncSession = Depends(get_session),
-) -> OrderDetailOut:
+async def _claim(
+    db: AsyncSession, org: Org, user: User, body: OrderIn, group_id: uuid.UUID | None
+) -> Order:
+    """Claim portions and add the order. The caller commits, so a group is all-or-nothing."""
     row = (
         await db.execute(
             select(Listing, Org)
@@ -177,14 +185,47 @@ async def request_order(
     order = Order(
         listing_id=listing.id,
         recipient_org_id=org.id,
+        group_id=group_id,
         created_by=user.id,
         qty_requested=body.qty,
         unit_price=claimed,
     )
     db.add(order)
+    return order
+
+
+@router.post("", status_code=201)
+async def request_order(
+    body: OrderIn,
+    org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+) -> OrderDetailOut:
+    order = await _claim(db, org, user, body, None)
     await db.commit()
     await db.refresh(order)
+    await _tell(db, order, "order_requested", org)
     return await detail(db, order, "recipient")
+
+
+@router.post("/group", status_code=201)
+async def request_group(
+    body: GroupOrderIn,
+    org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+) -> list[OrderDetailOut]:
+    """One tap from a suggested match. Each restaurant then accepts its own part."""
+    if len({i.listing_id for i in body.items}) != len(body.items):
+        raise HTTPException(422, "duplicate_listing")
+    group_id = uuid.uuid4() if len(body.items) > 1 else None
+    # An error on the second claim rolls back the first: nothing is committed until both pass.
+    orders = [await _claim(db, org, user, item, group_id) for item in body.items]
+    await db.commit()
+    for o in orders:
+        await db.refresh(o)
+        await _tell(db, o, "order_requested", org)
+    return [await detail(db, o, "recipient") for o in orders]
 
 
 @router.get("")
@@ -243,6 +284,7 @@ async def accept(
     order.accepted_at = _now()
     order.status = "accepted"
     await db.commit()
+    await _tell(db, order, "order_accepted", org)
     return await detail(db, order, side)
 
 
@@ -302,6 +344,7 @@ async def propose_transport(
     order.transport_proposed_by = org.id
     order.transport_proposed_at = _now()
     await db.commit()
+    await _tell(db, order, "transport_proposed", org)
     return await detail(db, order, side)
 
 
@@ -377,6 +420,8 @@ async def receive(
     order.received_at = _now()
     short = body.qty_received < SHORTFALL * order.qty_accepted
     order.status = "disputed" if short or body.condition == "unsafe" else "completed"
+    if order.status == "completed":  # disputed sales are billed when the admin resolves them
+        await record_fee(db, order, await _get(db, Listing, order.listing_id), body.qty_received)
     await db.commit()
     return await detail(db, order, side)
 

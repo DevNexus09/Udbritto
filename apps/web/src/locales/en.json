@@ -63,7 +63,10 @@
     "qty_above_accepted": "That is more than was agreed",
     "listing_closed": "This listing has closed",
     "no_proposal": "Nobody has proposed transport yet",
-    "own_proposal": "The other side has to agree to your proposal"
+    "own_proposal": "The other side has to agree to your proposal",
+    "duplicate_listing": "The same offer can't be added twice",
+    "billable_above_received": "Billable quantity can't be more than what arrived",
+    "invalid_ai_parse": "That AI draft can't be used, please paste again"
   },
   "nav": {
     "back": "← Back"
@@ -308,6 +311,119 @@
     "resolutionShown": "Admin: {{note}}",
     "donor": "Restaurant",
     "recipient": "Recipient",
-    "contactHidden": "The exact address and phone number are shared once the restaurant accepts."
+    "contactHidden": "The exact address and phone number are shared once the restaurant accepts.",
+    "billableQty": "Billable quantity ({{unit}})",
+    "billableHelp": "Leave empty to bill what arrived. Enter 0 if the food was unsafe."
+  },
+  "match": {
+    "show": "Show matching offers",
+    "hide": "Hide",
+    "none": "No matching offers right now",
+    "split": "Split pickup from two restaurants",
+    "food": "Food {{amount}}",
+    "transport": "{{mode}} {{amount}}",
+    "total": "Total approx. {{amount}} · {{minutes}} min",
+    "request": "Request in one tap",
+    "estimate": "Costs are estimates; the final price is agreed by both sides"
+  },
+  "order_group": "Split pickup",
+  "chat": {
+    "open": "Assistant",
+    "title": "Udbritto assistant",
+    "close": "Close",
+    "placeholder": "Type a question…",
+    "send": "Send",
+    "hello": "I can help you find food, post an offer or check your orders.",
+    "chipFind": "Find food",
+    "chipFindText": "Is there food for 50 people nearby under 2000 taka?",
+    "chipPost": "Post an offer",
+    "chipPostText": "I want to post an offer",
+    "chipOrders": "My orders",
+    "chipOrdersText": "Where are my orders for today?",
+    "review": "Review and confirm",
+    "openOrder": "Open",
+    "seeAll": "See all",
+    "draftNeed": "Draft need",
+    "draftListing": "Draft offer",
+    "noResults": "Nothing found",
+    "failed": "The assistant can't answer right now. Try again shortly, or use the menus."
+  },
+  "notif": {
+    "title": "Notifications",
+    "bell": "Notifications, {{count}} unread",
+    "empty": "No notifications yet.",
+    "enablePush": "Turn on phone notifications",
+    "push_on": "Phone notifications are on for this device.",
+    "push_denied": "Notifications are blocked. Allow them in your browser settings.",
+    "push_unsupported": "This browser can't show phone notifications. Install the app from Chrome.",
+    "prefs": "Phone notifications for",
+    "prefsHelp": "Turned-off types still appear here.",
+    "type": {
+      "order_requested": "New requests",
+      "order_accepted": "Request accepted",
+      "transport_proposed": "Transport proposals",
+      "deadline_soon": "30 minutes before the deadline",
+      "need_match": "Offers matching your need",
+      "verification": "Verification result"
+    }
+  },
+  "offline": "You are offline. Changes will fail until the connection is back.",
+  "invoice": {
+    "title": "Monthly invoices",
+    "adminTitle": "Invoices",
+    "help": "Fee on the value of sold food that arrived. Donations and transport are never charged.",
+    "empty": "No invoices yet",
+    "orders": "Sales",
+    "foodValue": "Food value",
+    "fee": "Platform fee",
+    "paid": "Paid",
+    "unpaid": "Unpaid",
+    "paidAt": "Paid on",
+    "csv": "Download CSV",
+    "markPaid": "Mark as paid",
+    "month": "Month"
+  },
+  "impact": {
+    "title": "Impact",
+    "mine": "Your organization",
+    "platform": "All of Udbritto",
+    "meals": "Meals rescued",
+    "kg": "kg of ingredients",
+    "saved": "Money saved (৳)",
+    "co2e": "kg CO₂e avoided",
+    "orders": "Deliveries",
+    "partners": "Partner organizations",
+    "recipients": "Organizations served",
+    "estimate": "estimate",
+    "method": "Counts only food that arrived. Money saved and CO₂e are rough estimates (a typical meal price and food-waste factor), not exact figures."
+  },
+  "metrics": {
+    "title": "Pilot metrics",
+    "days": "{{n}} days",
+    "posted": "Listings posted",
+    "claimRate": "Listings claimed",
+    "timeToClaim": "Minutes to first request (median)",
+    "noShowRate": "No-shows",
+    "disputes": "Disputes",
+    "aiEditRate": "AI drafts edited",
+    "aiDrafts": "of {{n}} AI drafts",
+    "goal": "goal {{v}}",
+    "repeatNoShows": "Repeated no-shows"
+  },
+  "account": {
+    "title": "My account",
+    "exportTitle": "Download my data",
+    "exportHelp": "Everything Udbritto stores about you, as a file.",
+    "export": "Download",
+    "deleteTitle": "Delete my account",
+    "deleteHelp": "Removes your phone number, notifications and assistant chats, and signs you out everywhere. Your organization's order records stay, without your number. This can't be undone.",
+    "delete": "Delete account",
+    "deleteConfirm": "Yes, delete permanently",
+    "cancel": "Cancel"
+  },
+  "legal": {
+    "privacy": "Privacy policy",
+    "terms": "Terms of use",
+    "agree": "By continuing you agree to the"
   }
 }

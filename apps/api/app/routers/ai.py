@@ -22,6 +22,7 @@ class ParseIn(BaseModel):
 
 
 class ParseOut(BaseModel):
+    parse_id: int  # send back as ListingIn.ai_parse_id when publishing
     draft: ListingDraft
     cap: datetime | None
     clamped: bool  # the AI's deadline was past the safety cap and was pulled back
@@ -57,4 +58,4 @@ async def parse(
     # Raw text + draft kept for prompt/eval review (PLAN §4).
     log.detail = {"text": body.text, "draft": draft.model_dump(mode="json")}
     await db.commit()
-    return ParseOut(draft=draft, cap=cap, clamped=clamped)
+    return ParseOut(parse_id=log.id, draft=draft, cap=cap, clamped=clamped)

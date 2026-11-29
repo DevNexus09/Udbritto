@@ -1,7 +1,9 @@
-import { lazy, Suspense, type ComponentType } from 'react'
+import { lazy, Suspense, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth } from './auth'
+import { Bell } from './components/Bell'
+import { OfflineBanner } from './components/OfflineBanner'
 import { LangToggle } from './LangToggle'
 import { Home } from './routes/Home'
 import { Login } from './routes/Login'
@@ -20,20 +22,58 @@ const Needs = page(() => import('./routes/Needs'), 'Needs')
 const NeedsNear = page(() => import('./routes/NeedsNear'), 'NeedsNear')
 const OrderDetail = page(() => import('./routes/OrderDetail'), 'OrderDetail')
 const Orders = page(() => import('./routes/Orders'), 'Orders')
+const Notifications = page(() => import('./routes/Notifications'), 'Notifications')
 const Onboarding = page(() => import('./routes/Onboarding'), 'Onboarding')
+const Invoices = page(() => import('./routes/Invoices'), 'Invoices')
+const AdminInvoices = page(() => import('./routes/AdminInvoices'), 'AdminInvoices')
+const AdminMetrics = page(() => import('./routes/AdminMetrics'), 'AdminMetrics')
+const Impact = page(() => import('./routes/Impact'), 'Impact')
+const Account = page(() => import('./routes/Account'), 'Account')
+const Privacy = page(() => import('./routes/Legal'), 'Privacy')
+const Terms = page(() => import('./routes/Legal'), 'Terms')
+const AssistantChat = lazy(() =>
+  import('./components/AssistantChat').then((m) => ({
+    default: m.AssistantChat,
+  })),
+)
+
+// Floating on every page for signed-in users; the chat code loads on the first tap.
+function Assistant() {
+  const { t } = useTranslation()
+  const { user } = useAuth()
+  const [open, setOpen] = useState(false)
+  if (!user) return null
+  return open ? (
+    <Suspense fallback={null}>
+      <AssistantChat close={() => setOpen(false)} />
+    </Suspense>
+  ) : (
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      className="fixed right-4 bottom-4 z-40 rounded-full bg-green-700 px-5 py-4 text-lg font-semibold text-white shadow-lg"
+    >
+      {t('chat.open')}
+    </button>
+  )
+}
 
 function Shell() {
   const { t } = useTranslation()
   const { ready } = useAuth()
   return (
-    <div className="mx-auto min-h-dvh max-w-md bg-white px-4 py-6">
+    <div className="mx-auto min-h-dvh max-w-md bg-white px-4 pt-6 pb-28">
       <header className="mb-8 flex items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold text-green-800">{t('appName')}</h1>
           <p className="text-sm text-gray-600">{t('tagline')}</p>
         </div>
-        <LangToggle />
+        <div className="flex items-center gap-2">
+          {ready && <Bell />}
+          <LangToggle />
+        </div>
       </header>
+      <OfflineBanner />
       <main>
         {ready ? (
           <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
@@ -52,12 +92,21 @@ function Shell() {
               <Route path="/orders" element={<Orders />} />
               <Route path="/orders/:id" element={<OrderDetail />} />
               <Route path="/admin/disputes" element={<AdminDisputes />} />
+              <Route path="/notifications" element={<Notifications />} />
+              <Route path="/invoices" element={<Invoices />} />
+              <Route path="/impact" element={<Impact />} />
+              <Route path="/account" element={<Account />} />
+              <Route path="/privacy" element={<Privacy />} />
+              <Route path="/terms" element={<Terms />} />
+              <Route path="/admin/invoices" element={<AdminInvoices />} />
+              <Route path="/admin/metrics" element={<AdminMetrics />} />
             </Routes>
           </Suspense>
         ) : (
           <p className="text-gray-500">{t('loading')}</p>
         )}
       </main>
+      {ready && <Assistant />}
     </div>
   )
 }

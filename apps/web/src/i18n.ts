@@ -37,4 +37,13 @@ export const toLocal = (iso: string | null | undefined) => {
 }
 export const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null)
 
+export const taka = (n: number) => digits(`৳${n.toLocaleString('en-IN')}`)
+export const num = (n: number) => digits(n.toLocaleString('en-IN', { maximumFractionDigits: 1 }))
+export const pct = (r: number | null) => (r === null ? '—' : digits(`${Math.round(r * 100)}%`))
+export const monthName = (m: string, lang: string) =>
+  new Date(`${m}-01T00:00:00`).toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-GB', {
+    year: 'numeric',
+    month: 'long',
+  })
+
 export default i18n

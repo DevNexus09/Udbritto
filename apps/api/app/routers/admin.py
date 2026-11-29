@@ -1,14 +1,18 @@
 import uuid
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from statistics import median
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps import admin_user
 from app.models import (
     AuditLog,
+    FeeEntry,
     Listing,
     Order,
     Org,
@@ -17,10 +21,14 @@ from app.models import (
     User,
     VerificationDoc,
 )
-from app.routers.orders import Donor, Recipient, base_out, detail
+from app.routers.fees import Month, invoice_csv, invoice_totals
+from app.routers.orders import Donor, Recipient, _get, base_out, detail
+from app.schemas.fees import InvoiceOut, MetricsOut, NoShowOrg
 from app.schemas.listings import SafetyRuleIn, TransportRateIn
 from app.schemas.orders import OrderDetailOut, OrderOut, OrderStatus, ResolveIn
 from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
+from app.services.fees import record_fee
+from app.services.notify import notify
 from app.services.safety_rules import DEFAULT_HOURS
 from app.services.storage import presign_doc_view
 from app.services.transport import DEFAULT_RATES
@@ -91,6 +99,7 @@ async def review_org(
         )
     )
     await db.commit()
+    await notify(db, [org.id], "verification", {"status": to})
     return OrgOut.model_validate(org)
 
 
@@ -176,15 +185,147 @@ async def resolve_dispute(
         raise HTTPException(404, "not_found")
     if order.status != "disputed":
         raise HTTPException(409, "invalid_transition")
+    received = order.qty_received or 0
+    billable = received if body.billable_qty is None else body.billable_qty
+    if billable > received:
+        raise HTTPException(422, "billable_above_received")  # only what arrived is billable
     order.status = "resolved"
     order.resolution_note = body.note
+    await record_fee(db, order, await _get(db, Listing, order.listing_id), billable)
     db.add(
         AuditLog(
             actor_id=admin.id,
             action="order.resolve",
             entity_id=str(order.id),
-            detail={"note": body.note, "qty_received": order.qty_received},
+            detail={"note": body.note, "qty_received": received, "billable_qty": billable},
         )
     )
     await db.commit()
     return await detail(db, order, "admin")
+
+
+@router.get("/invoices")
+async def list_invoices(month: Month, db: AsyncSession = Depends(get_session)) -> list[InvoiceOut]:
+    """Every restaurant's total for one month."""
+    return await invoice_totals(db, FeeEntry.invoice_month == month)
+
+
+@router.get("/invoices/{org_id}/{month}/csv")
+async def org_invoice_csv(
+    org_id: uuid.UUID, month: Month, db: AsyncSession = Depends(get_session)
+) -> Response:
+    return await invoice_csv(db, org_id, month)
+
+
+@router.post("/invoices/{org_id}/{month}/paid")
+async def mark_paid(
+    org_id: uuid.UUID,
+    month: Month,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> InvoiceOut:
+    """Record that the restaurant paid this month's invoice (bKash/cash, off-platform)."""
+    where = (FeeEntry.org_id == org_id, FeeEntry.invoice_month == month)
+    rows = await db.execute(
+        update(FeeEntry)
+        .where(*where, FeeEntry.paid_at.is_(None))
+        .values(paid_at=datetime.now(UTC))
+        .returning(FeeEntry.fee_amount)
+    )
+    amounts = list(rows.scalars())
+    if not amounts:
+        raise HTTPException(404, "not_found")
+    db.add(
+        AuditLog(
+            actor_id=admin.id,
+            action="invoice.paid",
+            entity_id=str(org_id),
+            detail={"month": month, "rows": len(amounts), "fee": sum(amounts)},
+        )
+    )
+    await db.commit()
+    return (await invoice_totals(db, *where))[0]
+
+
+AI_FIELDS = ("kind", "title_bn", "quantity", "unit", "price_per_unit", "storage", "deadline")
+WAITING = ("accepted", "transport_agreed", "ready_for_pickup")
+
+
+def _edited(listing: Listing, draft: dict[str, Any]) -> bool:
+    for f in AI_FIELDS:
+        want = draft.get(f)
+        if f == "deadline" and want is not None:
+            want = datetime.fromisoformat(want)
+        if want != getattr(listing, f):
+            return True
+    return False
+
+
+def _rate(n: int, of: int) -> float | None:
+    return round(n / of, 3) if of else None
+
+
+@router.get("/metrics")
+async def metrics(
+    days: int = Query(default=7, ge=1, le=365), db: AsyncSession = Depends(get_session)
+) -> MetricsOut:
+    """The weekly pilot numbers (PLAN Phase 10), over listings/orders from the last `days`."""
+    now = datetime.now(UTC)
+    since = now - timedelta(days=days)
+
+    first_request = (
+        select(Order.listing_id, func.min(Order.created_at).label("at"))
+        .group_by(Order.listing_id)
+        .subquery()
+    )
+    accepted_any = (
+        select(Order.id).where(Order.listing_id == Listing.id, Order.accepted_at.is_not(None))
+    ).exists()
+    posted = (
+        await db.execute(
+            select(Listing, first_request.c.at, accepted_any, AuditLog.detail)
+            .outerjoin(first_request, first_request.c.listing_id == Listing.id)
+            .outerjoin(AuditLog, AuditLog.id == Listing.ai_parse_id)
+            .where(Listing.created_at >= since)
+        )
+    ).all()
+    claimed = [(li, at) for li, at, ok, _ in posted if ok]
+    waits = [(at - li.created_at).total_seconds() / 60 for li, at in claimed if at]
+    drafts = [(li, d["draft"]) for li, _, _, d in posted if d and "draft" in d]
+    edited = sum(_edited(li, d) for li, d in drafts)
+
+    accepted = (
+        await db.execute(
+            select(Order.status, Listing.deadline, Order.recipient_org_id)
+            .join(Listing, Listing.id == Order.listing_id)
+            .where(Order.accepted_at >= since)
+        )
+    ).all()
+    no_show_orgs = Counter(r for s, dl, r in accepted if s in WAITING and dl < now)
+    repeat = [o for o, n in no_show_orgs.items() if n >= 2]
+    rows = await db.execute(select(Org.id, Org.name_bn).where(Org.id.in_(repeat)))
+    names = {org_id: name for org_id, name in rows.all()}
+    disputes = await db.scalar(
+        select(func.count()).where(
+            Order.received_at >= since, Order.status.in_(("disputed", "resolved"))
+        )
+    )
+    no_shows = sum(no_show_orgs.values())
+    return MetricsOut(
+        days=days,
+        listings_posted=len(posted),
+        listings_claimed=len(claimed),
+        claim_rate=_rate(len(claimed), len(posted)),
+        median_minutes_to_claim=round(median(waits), 1) if waits else None,
+        orders_accepted=len(accepted),
+        no_shows=no_shows,
+        no_show_rate=_rate(no_shows, len(accepted)),
+        disputes=disputes or 0,
+        ai_drafts=len(drafts),
+        ai_edited=edited,
+        ai_edit_rate=_rate(edited, len(drafts)),
+        repeat_no_shows=sorted(
+            (NoShowOrg(org_id=o, name_bn=names[o], no_shows=no_show_orgs[o]) for o in repeat),
+            key=lambda x: -x.no_shows,
+        ),
+    )

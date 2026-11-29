@@ -24,6 +24,7 @@ export function OrderRow({ order: o }: { order: Order }) {
       </div>
       <p className="text-sm text-gray-600">
         {other} · {digits(String(qty))} {t(`unit.${o.unit}`)} · {fmtTime(o.created_at)}
+        {o.group_id && ` · ${t('order_group')}`}
       </p>
     </Link>
   )

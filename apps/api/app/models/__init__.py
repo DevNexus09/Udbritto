@@ -1,8 +1,18 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, MetaData, String, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    MetaData,
+    Numeric,
+    String,
+    func,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -28,6 +38,10 @@ class User(Base):
     locale: Mapped[str] = mapped_column(String(2), default="bn")
     org_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"), index=True)
     role: Mapped[str | None] = mapped_column(String(8))  # manager | staff
+    # Notification types this user doesn't want pushed (the bell still lists them).
+    muted: Mapped[list[str]] = mapped_column(ARRAY(String(24)), default=list, server_default="{}")
+    # Set by DELETE /auth/me: the row stays (orders point at it) but the phone is scrubbed.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -157,6 +171,8 @@ class Listing(Base):
     pickup_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(14), default="active")
+    # The ai.parse_listing audit row this was published from; its draft gives the AI edit rate.
+    ai_parse_id: Mapped[int | None] = mapped_column(ForeignKey("audit_log.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -219,7 +235,7 @@ DELIVERY_MODES = ("self", "rider", "restaurant_delivery")
 
 
 class Order(Base):
-    """One recipient's request for one listing. Phase 6 links split pickups with a group id."""
+    """One recipient's request for one listing. Split pickups share a group_id."""
 
     __tablename__ = "orders"
     __table_args__ = (
@@ -234,6 +250,7 @@ class Order(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     listing_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("listings.id"), index=True)
     recipient_org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(String(16), default="requested", index=True)
     qty_requested: Mapped[float]
@@ -256,6 +273,24 @@ class Order(Base):
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"))
     resolution_note: Mapped[str | None] = mapped_column(String(1000))
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # deadline push
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FeeEntry(Base):
+    """One completed sale, billed monthly to the selling restaurant (PLAN §1.6, Phase 8)."""
+
+    __tablename__ = "fee_ledger"
+    __table_args__ = (Index("ix_fee_ledger_org_month", "org_id", "invoice_month"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), unique=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"))  # the seller, who's invoiced
+    food_value: Mapped[int]  # whole taka: billable qty x unit price, transport excluded
+    fee_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2))  # snapshot of the rate at the time
+    fee_amount: Mapped[int]  # whole taka
+    invoice_month: Mapped[str] = mapped_column(String(7))  # YYYY-MM in Dhaka time
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -269,4 +304,52 @@ class OrderMessage(Base):
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     body: Mapped[str] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PushSubscription(Base):
+    """One browser/device. An endpoint belongs to whoever subscribed it last on that device."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    endpoint: Mapped[str] = mapped_column(String(1000), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Notification(Base):
+    """In-app bell entry. Text is rendered from type + payload when read (app/services/notify)."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_created", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(24))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssistantMessage(Base):
+    """Chat history for the Bangla assistant: one rolling thread per user, kept for review.
+
+    shortcut: no separate threads table. The deadline-reminders job deletes rows past 30 days.
+    """
+
+    __tablename__ = "assistant_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'assistant')", name="role"),
+        Index("ix_assistant_messages_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(10))
+    content: Mapped[str] = mapped_column(String(8000))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

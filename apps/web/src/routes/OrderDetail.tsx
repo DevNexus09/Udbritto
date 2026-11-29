@@ -121,6 +121,7 @@ export function OrderDetail() {
   const [condition, setCondition] = useState<Condition>('ok')
   const [photo, setPhoto] = useState<File | null>(null)
   const [note, setNote] = useState('')
+  const [billable, setBillable] = useState('')
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
   useEffect(() => {
@@ -396,7 +397,11 @@ export function OrderDetail() {
 
   if (o.side === 'admin' && o.status === 'disputed')
     sections.push(
-      <form key="resolve" className={box} onSubmit={submit(() => api.resolveOrder(o.id, note))}>
+      <form
+        key="resolve"
+        className={box}
+        onSubmit={submit(() => api.resolveOrder(o.id, note, billable ? Number(billable) : null))}
+      >
         <label className="block space-y-1">
           <span>{t('order.resolution')}</span>
           <textarea
@@ -407,6 +412,23 @@ export function OrderDetail() {
             onChange={(e) => setNote(e.target.value)}
           />
         </label>
+        {o.unit_price > 0 && (
+          <label className="block space-y-1">
+            <span>{t('order.billableQty', { unit })}</span>
+            <input
+              className={input}
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={o.qty_received ?? undefined}
+              step="any"
+              placeholder={digits(String(o.qty_received ?? 0))}
+              value={billable}
+              onChange={(e) => setBillable(e.target.value)}
+            />
+            <span className="block text-sm text-gray-600">{t('order.billableHelp')}</span>
+          </label>
+        )}
         <button type="submit" disabled={busy} className={primaryBtn}>
           {t('order.resolve')}
         </button>

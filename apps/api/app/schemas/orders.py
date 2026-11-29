@@ -30,6 +30,12 @@ class OrderIn(BaseModel):
     qty: float = Field(gt=0, le=100_000)
 
 
+class GroupOrderIn(BaseModel):
+    """A split pickup: up to two listings from different restaurants, claimed all-or-nothing."""
+
+    items: list[OrderIn] = Field(min_length=1, max_length=2)
+
+
 class AcceptIn(BaseModel):
     qty: float = Field(gt=0, le=100_000)  # may be less than requested
 
@@ -57,6 +63,8 @@ class ReceiveIn(BaseModel):
 
 class ResolveIn(BaseModel):
     note: str = Field(min_length=2, max_length=1000)
+    # What the seller may bill for. Default: the received quantity. 0 for food that was unsafe.
+    billable_qty: float | None = Field(default=None, ge=0, le=100_000)
 
 
 class MessageIn(BaseModel):
@@ -86,6 +94,7 @@ class OrderOut(BaseModel):
     donor_name_bn: str
     recipient_org_id: uuid.UUID
     recipient_name_bn: str
+    group_id: uuid.UUID | None
     side: Side  # the caller's role in this order
     status: OrderStatus
     qty_requested: float

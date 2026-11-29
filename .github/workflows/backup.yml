@@ -1,0 +1,91 @@
+# Nightly pg_dump of Neon to a private R2 bucket, 30 days kept (PLAN Phase 9), plus a weekly
+# restore drill that proves the latest dump actually restores.
+# Needs secrets: BACKUP_DATABASE_URL (Neon *direct* URL, plain postgresql:// form, ideally a
+# read-only role), R2_ACCOUNT_ID, R2_BACKUP_ACCESS_KEY_ID, R2_BACKUP_SECRET_ACCESS_KEY (a token
+# scoped to the backup bucket only); variables R2_BACKUP_BUCKET (private, no public access) and
+# BACKUP_ENABLED=true once those exist.
+name: Backup
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:30 Dhaka, nightly
+    - cron: "0 22 * * 0" # Monday 04:00 Dhaka, restore drill
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: Run the restore drill instead of a backup
+        type: boolean
+        default: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  R2: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+  BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+
+jobs:
+  backup:
+    if: vars.BACKUP_ENABLED == 'true' && (github.event.schedule == '30 20 * * *' || (github.event_name == 'workflow_dispatch' && !inputs.drill))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dump
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        # pg_dump must be >= the server version; the postgres:17 image matches Neon's PG 17.
+        run: |
+          set -euo pipefail
+          docker run --rm -e DATABASE_URL postgres:17 \
+            sh -c 'pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL"' > db.dump
+          test -s db.dump
+      - name: Upload and prune
+        run: |
+          set -euo pipefail
+          aws s3 cp db.dump "s3://$BUCKET/db/$(date -u +%F).dump" --endpoint-url "$R2"
+          cutoff=$(date -u -d '30 days ago' +%F)
+          aws s3 ls "s3://$BUCKET/db/" --endpoint-url "$R2" | awk '{print $4}' | while read -r key; do
+            if [[ "${key%.dump}" < "$cutoff" ]]; then
+              aws s3 rm "s3://$BUCKET/db/$key" --endpoint-url "$R2"
+            fi
+          done
+
+  restore-drill:
+    if: vars.BACKUP_ENABLED == 'true' && (github.event.schedule == '0 22 * * 0' || (github.event_name == 'workflow_dispatch' && inputs.drill))
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: restore
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Fetch the newest dump
+        run: |
+          set -euo pipefail
+          latest=$(aws s3 ls "s3://$BUCKET/db/" --endpoint-url "$R2" | awk '{print $4}' | sort | tail -1)
+          test -n "$latest"
+          echo "Restoring $latest"
+          aws s3 cp "s3://$BUCKET/db/$latest" db.dump --endpoint-url "$R2"
+      - name: Restore
+        run: |
+          docker run --rm --network host -v "$PWD:/w" postgres:17 \
+            pg_restore --no-owner --no-acl --exit-on-error \
+            -d postgresql://postgres:postgres@localhost:5432/restore /w/db.dump
+      - name: Check the restored database is usable
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/restore
+        # The schema must be at the head migration and the core tables must have rows.
+        run: |
+          set -euo pipefail
+          uv sync --frozen --no-dev
+          uv run alembic current | grep -q '(head)'
+          docker run --rm --network host postgres:17 psql -tA \
+            postgresql://postgres:postgres@localhost:5432/restore \
+            -c "SELECT (SELECT count(*) FROM orgs) > 0 AND (SELECT count(*) FROM users) > 0" \
+            | grep -qx t
+          echo "Restore drill passed"

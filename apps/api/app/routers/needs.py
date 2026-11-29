@@ -7,10 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps import trading_org
-from app.models import Need, Org
+from app.models import Listing, Need, Org
 from app.routers.listings import BROWSE_RADIUS_KM, restaurant_org
 from app.schemas.needs import NearNeedOut, NeedIn, NeedOut, NeedState
-from app.services.transport import near, road_km
+from app.services.matching import RADIUS_KM, Match, NeedSpec, Offer, match
+from app.services.transport import load_rates, near, road_km
 
 router = APIRouter(prefix="/needs", tags=["needs"])
 
@@ -102,3 +103,53 @@ async def needs_near(
             )
     out.sort(key=lambda x: x.distance_km)
     return out[:100]
+
+
+@router.get("/{need_id}/matches")
+async def need_matches(
+    need_id: uuid.UUID, org: Org = Depends(trading_org), db: AsyncSession = Depends(get_session)
+) -> list[Match]:
+    """Suggested offers for one of the caller's open needs: singles, else two-restaurant pairs."""
+    need = await db.get(Need, need_id)
+    if need is None or need.org_id != org.id:
+        raise HTTPException(404, "not_found")
+    now = datetime.now(UTC)
+    if _state(need, now) != "open":
+        return []
+    q = (
+        select(Listing, Org)
+        .join(Org, Org.id == Listing.org_id)
+        .where(
+            Listing.status == "active",
+            Listing.deadline > now,
+            Listing.qty_remaining > 0,
+            Listing.kind == need.category,  # restaurants can only post ingredient needs
+            Listing.unit == need.unit,
+            Listing.org_id != org.id,
+            Org.verification_status == "approved",
+            near(org.lat, org.lng, RADIUS_KM),
+        )
+        .limit(500)
+    )
+    offers = [
+        Offer(
+            listing_id=li.id,
+            title_bn=li.title_bn,
+            org_name_bn=o.name_bn,
+            lat=o.lat,
+            lng=o.lng,
+            qty=li.qty_remaining,
+            unit_price=li.price_per_unit,
+            deadline=li.deadline,
+        )
+        for li, o in (await db.execute(q)).all()
+    ]
+    spec = NeedSpec(
+        quantity=need.quantity,
+        budget=need.max_budget_total,
+        window_end=need.window_end,
+        modes=need.transport_modes,
+        lat=org.lat,
+        lng=org.lng,
+    )
+    return match(spec, offers, await load_rates(db), now)

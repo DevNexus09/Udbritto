@@ -1,6 +1,7 @@
 # Deploys on push to main once the repo variable DEPLOY_ENABLED is "true".
 # Needs secrets: GCP_WIF_PROVIDER, GCP_SERVICE_ACCOUNT, DATABASE_URL (Neon, direct, for migrations),
-# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; variables: GCP_PROJECT, GCP_REGION, API_URL.
+# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; variables: GCP_PROJECT, GCP_REGION, API_URL,
+# WEB_SENTRY_DSN (optional).
 # Runtime secrets (DATABASE_URL pooled, JWT_SECRET, OTP_SECRET, ...) live in Cloud Run itself.
 name: Deploy
 on:
@@ -49,6 +50,7 @@ jobs:
       - run: npm ci && npm run build
         env:
           VITE_API_URL: ${{ vars.API_URL }}
+          VITE_SENTRY_DSN: ${{ vars.WEB_SENTRY_DSN }}
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

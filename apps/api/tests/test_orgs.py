@@ -6,7 +6,6 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
 from app.deps import trading_org
 from app.models import AuditLog, User
 from tests.test_auth import last_code
@@ -21,11 +20,6 @@ NGO = {
     "zone": "banani",
 }
 RESTAURANT = {**NGO, "type": "restaurant", "name_bn": "ভোজ রেস্তোরাঁ"}
-
-
-@pytest.fixture(autouse=True)
-def _admin(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "admin_phones", [ADMIN])
 
 
 async def login(client: AsyncClient, sms: list[tuple[str, str]], phone: str) -> dict[str, str]:
