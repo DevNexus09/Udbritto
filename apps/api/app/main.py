@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import auth
+from app.routers import admin, auth, orgs
 
 settings = get_settings()
 
@@ -16,6 +16,8 @@ app.add_middleware(
 )
 # All routes live under /api so the web dev server can proxy one prefix.
 app.include_router(auth.router, prefix="/api")
+app.include_router(orgs.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
 
 
 @app.get("/api/health")

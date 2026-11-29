@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, MetaData, String, func
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, MetaData, String, func
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Stable constraint names so Alembic autogenerate produces clean diffs.
@@ -25,7 +26,57 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     phone: Mapped[str] = mapped_column(String(16), unique=True)  # E.164, e.g. +8801712345678
     locale: Mapped[str] = mapped_column(String(2), default="bn")
+    org_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"), index=True)
+    role: Mapped[str | None] = mapped_column(String(8))  # manager | staff
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+ORG_TYPES = ("restaurant", "ngo", "orphanage", "community_kitchen")
+ORG_STATUSES = ("pending", "approved", "rejected", "suspended")
+
+
+class Org(Base):
+    __tablename__ = "orgs"
+    __table_args__ = (
+        CheckConstraint(f"type IN {ORG_TYPES}", name="type"),
+        CheckConstraint(f"verification_status IN {ORG_STATUSES}", name="verification_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    type: Mapped[str] = mapped_column(String(20))
+    name_bn: Mapped[str] = mapped_column(String(200))
+    name_en: Mapped[str | None] = mapped_column(String(200))
+    # Phase 4 adds a generated geography(Point) column + GiST index from these for ST_DWithin.
+    lat: Mapped[float]
+    lng: Mapped[float]
+    address: Mapped[str] = mapped_column(String(500))
+    zone: Mapped[str | None] = mapped_column(String(50))
+    verification_status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    review_note: Mapped[str | None] = mapped_column(String(1000))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VerificationDoc(Base):
+    __tablename__ = "verification_docs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    storage_key: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[str] = mapped_column(String(40), index=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class OtpCode(Base):

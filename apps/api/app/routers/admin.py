@@ -1,0 +1,80 @@
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.deps import admin_user
+from app.models import AuditLog, Org, User, VerificationDoc
+from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
+from app.services.storage import presign_doc_view
+
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(admin_user)])
+
+# action -> (statuses it may start from, resulting status)
+TRANSITIONS: dict[str, tuple[set[str], str]] = {
+    "approve": ({"pending", "rejected", "suspended"}, "approved"),
+    "reject": ({"pending"}, "rejected"),
+    "suspend": ({"approved"}, "suspended"),
+}
+
+
+@router.get("/orgs")
+async def list_orgs(
+    status: OrgStatus = "pending", db: AsyncSession = Depends(get_session)
+) -> list[OrgOut]:
+    q = select(Org).where(Org.verification_status == status).order_by(Org.created_at).limit(200)
+    return [OrgOut.model_validate(o) for o in (await db.scalars(q)).all()]
+
+
+@router.get("/orgs/{org_id}")
+async def get_org(org_id: uuid.UUID, db: AsyncSession = Depends(get_session)) -> AdminOrgOut:
+    org = await db.get(Org, org_id)
+    if org is None:
+        raise HTTPException(404, "not_found")
+    docs = await db.scalars(
+        select(VerificationDoc).where(VerificationDoc.org_id == org_id).order_by(VerificationDoc.id)
+    )
+    phones = await db.scalars(select(User.phone).where(User.org_id == org_id))
+    return AdminOrgOut(
+        org=OrgOut.model_validate(org),
+        docs=[
+            AdminDocOut(
+                **DocOut.model_validate(d).model_dump(), url=presign_doc_view(d.storage_key)
+            )
+            for d in docs
+        ],
+        member_phones=list(phones),
+    )
+
+
+@router.post("/orgs/{org_id}/review")
+async def review_org(
+    org_id: uuid.UUID,
+    body: ReviewIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> OrgOut:
+    org = await db.get(Org, org_id, with_for_update=True)
+    if org is None:
+        raise HTTPException(404, "not_found")
+    allowed_from, to = TRANSITIONS[body.action]
+    if org.verification_status not in allowed_from:
+        raise HTTPException(409, "invalid_transition")
+    if body.action != "approve" and not (body.note and body.note.strip()):
+        raise HTTPException(422, "note_required")  # the org needs to know what to fix
+
+    before = org.verification_status
+    org.verification_status, org.review_note, org.reviewed_at = to, body.note, datetime.now(UTC)
+    db.add(
+        AuditLog(
+            actor_id=admin.id,
+            action=f"org.{body.action}",
+            entity_id=str(org.id),
+            detail={"from": before, "to": to, "note": body.note},
+        )
+    )
+    await db.commit()
+    return OrgOut.model_validate(org)

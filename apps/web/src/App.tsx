@@ -2,8 +2,11 @@ import { useTranslation } from 'react-i18next'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth } from './auth'
 import { LangToggle } from './LangToggle'
+import { Admin } from './routes/Admin'
+import { AdminOrg } from './routes/AdminOrg'
 import { Home } from './routes/Home'
 import { Login } from './routes/Login'
+import { Onboarding } from './routes/Onboarding'
 
 function Shell() {
   const { t } = useTranslation()
@@ -22,6 +25,9 @@ function Shell() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/onboarding" element={<Onboarding />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="/admin/orgs/:id" element={<AdminOrg />} />
           </Routes>
         ) : (
           <p className="text-gray-500">{t('loading')}</p>

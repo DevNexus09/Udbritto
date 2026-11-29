@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Link, Navigate } from 'react-router'
+import { api, ApiError, ORG_STATUSES, type Org, type OrgStatus } from '../api/client'
+import { useAuth } from '../auth'
+import { digits } from '../i18n'
+import { errorBox } from '../ui'
+
+export function Admin() {
+  const { t } = useTranslation()
+  const { user } = useAuth()
+  const [status, setStatus] = useState<OrgStatus>('pending')
+  const [orgs, setOrgs] = useState<Org[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.adminOrgs(status).then(setOrgs, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+  }, [status])
+
+  if (!user) return <Navigate to="/login" replace />
+  return (
+    <div className="space-y-4">
+      <Link to="/" className="text-green-800 underline">
+        {t('nav.back')}
+      </Link>
+      <h2 className="text-xl font-semibold">{t('admin.title')}</h2>
+      <div role="tablist" className="flex flex-wrap gap-2">
+        {ORG_STATUSES.map((s) => (
+          <button
+            key={s}
+            role="tab"
+            aria-selected={s === status}
+            onClick={() => {
+              setStatus(s)
+              setOrgs(null)
+              setError(null)
+            }}
+            className={`rounded-full px-3 py-1 text-sm ${s === status ? 'bg-green-700 text-white' : 'border border-gray-300'}`}
+          >
+            {t(`orgStatus.${s}`)}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+      {orgs?.length === 0 && <p className="text-gray-500">{t('admin.empty')}</p>}
+      <ul className="space-y-2">
+        {orgs?.map((o) => (
+          <li key={o.id}>
+            <Link
+              to={`/admin/orgs/${o.id}`}
+              className="block rounded-xl border border-gray-200 px-4 py-3"
+            >
+              <p className="font-semibold">{o.name_bn}</p>
+              <p className="text-sm text-gray-600">
+                {t(`orgType.${o.type}`)} · {digits(new Date(o.created_at).toLocaleDateString())}
+              </p>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}

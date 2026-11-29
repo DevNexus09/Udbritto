@@ -1,0 +1,116 @@
+import { useState, type FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Navigate, useNavigate } from 'react-router'
+import { api, ApiError, ORG_TYPES, type OrgType } from '../api/client'
+import { useAuth } from '../auth'
+import { MapPicker, type LatLng } from '../components/MapPicker'
+import { errorBox, input, primaryBtn } from '../ui'
+
+export function Onboarding() {
+  const { t } = useTranslation()
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [type, setType] = useState<OrgType>('restaurant')
+  const [nameBn, setNameBn] = useState('')
+  const [nameEn, setNameEn] = useState('')
+  const [address, setAddress] = useState('')
+  const [zone, setZone] = useState('')
+  const [pin, setPin] = useState<LatLng | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (!user) return <Navigate to="/login" replace />
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!pin) return setError('pin_required')
+    setBusy(true)
+    setError(null)
+    try {
+      await api.createOrg({
+        type,
+        name_bn: nameBn.trim(),
+        name_en: nameEn.trim() || undefined,
+        address: address.trim(),
+        zone: zone.trim() || undefined,
+        ...pin,
+      })
+      navigate('/', { replace: true })
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? (err.status === 422 ? 'invalid_form' : err.code) : 'unknown',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-5">
+      <h2 className="text-xl font-semibold">{t('org.signupTitle')}</h2>
+
+      <fieldset className="space-y-2">
+        <legend className="mb-2">{t('org.type')}</legend>
+        {ORG_TYPES.map((ot) => (
+          <label
+            key={ot}
+            className="flex items-center gap-3 rounded-xl border border-gray-300 px-4 py-3"
+          >
+            <input type="radio" name="type" checked={type === ot} onChange={() => setType(ot)} />
+            {t(`orgType.${ot}`)}
+          </label>
+        ))}
+      </fieldset>
+
+      <label className="block space-y-2">
+        <span>{t('org.nameBn')}</span>
+        <input
+          className={input}
+          required
+          minLength={2}
+          value={nameBn}
+          onChange={(e) => setNameBn(e.target.value)}
+        />
+      </label>
+      <label className="block space-y-2">
+        <span>{t('org.nameEn')}</span>
+        <input className={input} value={nameEn} onChange={(e) => setNameEn(e.target.value)} />
+      </label>
+
+      <div className="space-y-2">
+        <span>{t('org.pin')}</span>
+        <MapPicker value={pin} onChange={setPin} />
+      </div>
+
+      <label className="block space-y-2">
+        <span>{t('org.address')}</span>
+        <textarea
+          className={input}
+          required
+          minLength={5}
+          rows={2}
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+        />
+      </label>
+      <label className="block space-y-2">
+        <span>{t('org.zone')}</span>
+        <input
+          className={input}
+          value={zone}
+          placeholder={t('org.zonePlaceholder')}
+          onChange={(e) => setZone(e.target.value)}
+        />
+      </label>
+
+      {error && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+      <button type="submit" disabled={busy} className={primaryBtn}>
+        {t('org.submit')}
+      </button>
+    </form>
+  )
+}

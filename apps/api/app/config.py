@@ -25,6 +25,16 @@ class Settings(BaseSettings):
 
     sms_backend: Literal["console"] = "console"
 
+    # shortcut: admins are an env list of E.164 phones, not a table. Move to a table if the
+    # admin team grows past a handful or needs self-service.
+    admin_phones: list[str] = []
+
+    # Cloudflare R2 (S3 API). Docs bucket: private, CORS allowing PUT from the web app.
+    r2_account_id: str = "dev"
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_docs_bucket: str = "udbritto-docs"
+
     cors_origins: list[str] = ["http://localhost:5173"]
     # API and web app must share a site (e.g. api.udbritto.com + app.udbritto.com) for Lax.
     cookie_secure: bool = False
@@ -38,4 +48,6 @@ def get_settings() -> Settings:
         raise RuntimeError("Set JWT_SECRET and OTP_SECRET in production")
     if s.env == "prod" and not s.cookie_secure:
         raise RuntimeError("COOKIE_SECURE must be true in production")
+    if s.env == "prod" and not (s.r2_access_key_id and s.r2_secret_access_key):
+        raise RuntimeError("Set R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in production")
     return s

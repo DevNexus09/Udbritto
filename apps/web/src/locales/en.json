@@ -16,13 +16,89 @@
     "phone": "Number: {{phone}}",
     "logout": "Log out"
   },
-  "lang": { "switch": "বাংলা" },
+  "lang": {
+    "switch": "বাংলা"
+  },
   "loading": "Loading…",
   "errors": {
     "invalid_phone": "Enter a valid Bangladeshi mobile number",
     "invalid_code": "The code is wrong or expired",
     "too_many_requests": "Too many attempts, please try again later",
     "network": "No internet connection, please try again",
-    "unknown": "Something went wrong"
+    "unknown": "Something went wrong",
+    "pin_required": "Mark your location on the map",
+    "invalid_form": "Please check the form (the location must be in Bangladesh)",
+    "already_in_org": "You already belong to an organization",
+    "file_too_large": "File is over 10 MB",
+    "file_type": "Only PDF, JPG, PNG or WebP",
+    "upload_failed": "Upload failed, please try again",
+    "note_required": "Please write a reason",
+    "forbidden": "You don't have permission",
+    "too_many_docs": "At most 10 documents",
+    "invalid_transition": "Not allowed in this state",
+    "org_suspended": "Organization is suspended",
+    "manager_only": "Only a manager can do this",
+    "not_found": "Not found"
+  },
+  "nav": {
+    "back": "← Back"
+  },
+  "org": {
+    "signupTitle": "Register your organization",
+    "type": "Organization type",
+    "nameBn": "Name (Bangla)",
+    "nameEn": "Name (English, optional)",
+    "pin": "Tap your location on the map",
+    "useMyLocation": "Use my current location",
+    "address": "Full address",
+    "zone": "Area",
+    "zonePlaceholder": "e.g. Banani",
+    "submit": "Register",
+    "none": "You have not registered an organization yet.",
+    "register": "Register organization",
+    "adminNote": "Admin note: {{note}}"
+  },
+  "orgType": {
+    "restaurant": "Restaurant",
+    "ngo": "NGO",
+    "orphanage": "Orphanage",
+    "community_kitchen": "Community kitchen"
+  },
+  "orgStatus": {
+    "pending": "Under review",
+    "approved": "Verified",
+    "rejected": "Rejected",
+    "suspended": "Suspended"
+  },
+  "orgStatusHelp": {
+    "pending": "Demo mode: you can look around, but you can't trade until you are verified. Upload your documents.",
+    "approved": "You can now post offers and place orders.",
+    "rejected": "Upload corrected documents to be reviewed again.",
+    "suspended": "Your organization is suspended. Please contact the admin."
+  },
+  "docKind": {
+    "trade_licence": "Trade licence",
+    "bfsa_reg": "BFSA registration",
+    "ngo_reg": "NGO registration",
+    "social_welfare_reg": "Social welfare registration"
+  },
+  "docs": {
+    "uploadTitle": "Upload verification documents",
+    "file": "File (PDF or image, max 10 MB)",
+    "upload": "Upload",
+    "uploading": "Uploading…"
+  },
+  "admin": {
+    "title": "Admin panel",
+    "empty": "No organizations",
+    "status": "Status",
+    "members": "Members",
+    "note": "Note",
+    "viewMap": "View on map",
+    "docs": "Documents",
+    "noDocs": "No documents uploaded",
+    "approve": "Approve",
+    "reject": "Reject",
+    "suspend": "Suspend"
   }
 }
