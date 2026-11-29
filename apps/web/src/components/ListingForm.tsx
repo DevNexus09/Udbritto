@@ -13,19 +13,11 @@ import {
   type Storage,
   type Unit,
 } from '../api/client'
-import { fmtTime } from '../i18n'
+import { fmtTime, fromLocal, toLocal } from '../i18n'
 import { compressPhoto } from '../photo'
 import { errorBox, input, primaryBtn } from '../ui'
 
 const MAX_PHOTOS = 4
-
-// <input type="datetime-local"> works in local time without an offset.
-const toLocal = (iso: string | null | undefined) => {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-}
-const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null)
 
 // Mirrors app/services/safety_rules.py so the form can show the cap; the API re-checks it.
 function deadlineCap(
@@ -213,7 +205,11 @@ export function ListingForm({
 
       <div className={`space-y-2 rounded-xl ${mark('price_per_unit')}`}>
         <label className="flex items-center gap-3">
-          <input type="checkbox" checked={donation} onChange={(e) => setDonation(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={donation}
+            onChange={(e) => setDonation(e.target.checked)}
+          />
           {t('listing.donation')}
         </label>
         {!donation && (

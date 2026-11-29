@@ -48,8 +48,23 @@ export type ReviewAction = 'approve' | 'reject' | 'suspend'
 
 export const KINDS = ['cooked_meal', 'ingredient'] as const
 export const UNITS = ['portion', 'kg', 'pcs', 'pack'] as const
-export const STORAGES = ['hot_held', 'ambient_cooked', 'chilled', 'sealed', 'whole_produce'] as const
-export const ALLERGENS = ['nuts', 'dairy', 'gluten', 'shellfish', 'egg', 'soy', 'beef', 'pork'] as const
+export const STORAGES = [
+  'hot_held',
+  'ambient_cooked',
+  'chilled',
+  'sealed',
+  'whole_produce',
+] as const
+export const ALLERGENS = [
+  'nuts',
+  'dairy',
+  'gluten',
+  'shellfish',
+  'egg',
+  'soy',
+  'beef',
+  'pork',
+] as const
 export type Kind = (typeof KINDS)[number]
 export type Unit = (typeof UNITS)[number]
 export type Storage = (typeof STORAGES)[number]
@@ -98,7 +113,34 @@ export type AiDraft = {
   notes: string | null
   uncertain_fields: string[]
 }
-export type BrowseListing = Listing & { org_name_bn: string; org_type: OrgType; zone: string | null }
+export const MODES = ['rickshaw', 'cng', 'bike', 'van'] as const
+export type Mode = (typeof MODES)[number]
+export type Estimate = { mode: Mode; minutes: number; cost: number } // cost: round trip, taka
+type OrgInfo = { org_name_bn: string; org_type: OrgType; zone: string | null }
+export type BrowseListing = Listing &
+  OrgInfo & {
+    lat: number // blurred ~300 m
+    lng: number
+    distance_km: number | null // null in demo mode (no org location)
+    transport: Estimate[]
+  }
+export type NeedIn = {
+  category: Kind
+  what: string
+  quantity: number
+  unit: Unit
+  max_budget_total: number
+  window_start: string
+  window_end: string
+  transport_modes: Mode[]
+}
+export type Need = NeedIn & {
+  id: string
+  org_id: string
+  state: 'open' | 'closed' | 'expired'
+  created_at: string
+}
+export type NearNeed = Need & OrgInfo & { distance_km: number }
 
 export class ApiError extends Error {
   readonly code: string
@@ -217,4 +259,9 @@ export const api = {
     await putToR2(out.upload_url, photo)
     return out
   },
+
+  createNeed: (body: NeedIn) => post<Need>('/needs', body),
+  myNeeds: () => request<Need[]>('/needs/mine'),
+  closeNeed: (id: string) => post<Need>(`/needs/${id}/close`),
+  needsNear: () => request<NearNeed[]>('/needs/near'),
 }

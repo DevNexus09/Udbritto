@@ -1,45 +1,226 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, type BrowseListing } from '../api/client'
+import {
+  ALLERGENS,
+  api,
+  ApiError,
+  KINDS,
+  MODES,
+  type Allergen,
+  type BrowseListing,
+  type Kind,
+  type Mode,
+} from '../api/client'
 import { useAuth } from '../auth'
 import { ListingCard } from '../components/ListingCard'
+import { digits } from '../i18n'
 import { errorBox } from '../ui'
 
-// shortcut: plain list. Phase 4 adds the map, filters and transport estimates.
+// MapLibre is ~250 KB gzipped: load it only when the map tab opens, so the list is fast on 3G.
+const BrowseMap = lazy(() => import('../components/BrowseMap'))
+
+const field = 'w-full rounded-lg border border-gray-300 px-3 py-2'
+
+type Price = 'any' | 'donation' | 'sale'
+
 export function Browse() {
   const { t } = useTranslation()
   const { user } = useAuth()
   const [listings, setListings] = useState<BrowseListing[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [view, setView] = useState<'list' | 'map'>('list')
+  const [selected, setSelected] = useState<string | null>(null)
+
+  const [kind, setKind] = useState<Kind | ''>('')
+  const [price, setPrice] = useState<Price>('any')
+  const [maxPrice, setMaxPrice] = useState('')
+  const [mode, setMode] = useState<Mode>('rickshaw')
+  const [maxMinutes, setMaxMinutes] = useState('')
+  const [exclude, setExclude] = useState<Allergen[]>([])
 
   useEffect(() => {
     if (user)
       api.browse().then(setListings, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
   }, [user])
 
+  const shown = useMemo(
+    () =>
+      (listings ?? []).filter((l) => {
+        const est = l.transport.find((e) => e.mode === mode)
+        return (
+          (!kind || l.kind === kind) &&
+          (price !== 'donation' || l.price_per_unit === 0) &&
+          (price !== 'sale' || l.price_per_unit > 0) &&
+          (!maxPrice || l.price_per_unit <= Number(maxPrice)) &&
+          (!maxMinutes || !est || est.minutes <= Number(maxMinutes)) &&
+          !l.allergens.some((a) => exclude.includes(a))
+        )
+      }),
+    [listings, kind, price, maxPrice, mode, maxMinutes, exclude],
+  )
+
   if (!user) return <Navigate to="/login" replace />
+
+  const card = (l: BrowseListing) => (
+    <ListingCard key={l.id} listing={l}>
+      <p className="text-sm text-gray-600">
+        {l.org_name_bn}
+        {l.zone && ` · ${l.zone}`}
+        {l.distance_km !== null && ` · ${t('browse.km', { km: digits(String(l.distance_km)) })}`}
+      </p>
+      {l.transport.length > 0 && (
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm" aria-label={t('browse.transport')}>
+          {l.transport.map((e) => (
+            <li
+              key={e.mode}
+              className={e.mode === mode ? 'font-semibold text-green-800' : 'text-gray-600'}
+            >
+              {t(`mode.${e.mode}`)} {digits(`৳${e.cost}`)} ·{' '}
+              {t('browse.minutes', { n: digits(String(e.minutes)) })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ListingCard>
+  )
+
+  const tab = (v: 'list' | 'map') =>
+    `flex-1 rounded-lg py-2 ${view === v ? 'bg-green-700 text-white' : 'text-green-800'}`
+
   return (
     <div className="space-y-4">
       <Link to="/" className="text-green-800">
         {t('nav.back')}
       </Link>
       <h2 className="text-xl font-semibold">{t('browse.title')}</h2>
+
+      <details className="rounded-xl border border-gray-200 p-3">
+        <summary className="cursor-pointer font-semibold">{t('browse.filters')}</summary>
+        <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+          <label className="space-y-1">
+            <span>{t('listing.kind')}</span>
+            <select
+              className={field}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as Kind | '')}
+            >
+              <option value="">{t('browse.any')}</option>
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`kind.${k}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span>{t('browse.price')}</span>
+            <select
+              className={field}
+              value={price}
+              onChange={(e) => setPrice(e.target.value as Price)}
+            >
+              <option value="any">{t('browse.any')}</option>
+              <option value="donation">{t('listing.free')}</option>
+              <option value="sale">{t('browse.sale')}</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span>{t('browse.maxPrice')}</span>
+            <input
+              className={field}
+              type="number"
+              inputMode="numeric"
+              min="0"
+              value={maxPrice}
+              onChange={(e) => setMaxPrice(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1">
+            <span>{t('browse.mode')}</span>
+            <select
+              className={field}
+              value={mode}
+              onChange={(e) => setMode(e.target.value as Mode)}
+            >
+              {MODES.map((m) => (
+                <option key={m} value={m}>
+                  {t(`mode.${m}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="col-span-2 space-y-1">
+            <span>{t('browse.maxMinutes')}</span>
+            <input
+              className={field}
+              type="number"
+              inputMode="numeric"
+              min="1"
+              value={maxMinutes}
+              onChange={(e) => setMaxMinutes(e.target.value)}
+            />
+          </label>
+          <fieldset className="col-span-2">
+            <legend className="mb-1">{t('browse.excludeAllergens')}</legend>
+            <div className="flex flex-wrap gap-2">
+              {ALLERGENS.map((a) => (
+                <label key={a} className="flex items-center gap-1 rounded-lg border px-2 py-1">
+                  <input
+                    type="checkbox"
+                    checked={exclude.includes(a)}
+                    onChange={(e) =>
+                      setExclude((x) => (e.target.checked ? [...x, a] : x.filter((y) => y !== a)))
+                    }
+                  />
+                  {t(`allergen.${a}`)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      </details>
+
+      <div className="flex gap-2 rounded-xl border border-green-700 p-1" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'list'}
+          className={tab('list')}
+          onClick={() => setView('list')}
+        >
+          {t('browse.list')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'map'}
+          className={tab('map')}
+          onClick={() => setView('map')}
+        >
+          {t('browse.map')}
+        </button>
+      </div>
+
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
         </p>
       )}
       {!listings && !error && <p className="text-gray-500">{t('loading')}</p>}
-      {listings?.length === 0 && <p className="text-gray-600">{t('browse.empty')}</p>}
-      {listings?.map((l) => (
-        <ListingCard key={l.id} listing={l}>
-          <p className="text-sm text-gray-600">
-            {l.org_name_bn}
-            {l.zone && ` · ${l.zone}`}
-          </p>
-        </ListingCard>
-      ))}
+      {listings && shown.length === 0 && <p className="text-gray-600">{t('browse.empty')}</p>}
+
+      {view === 'list' && shown.map(card)}
+      {view === 'map' && listings && (
+        <>
+          <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
+            <BrowseMap listings={shown} onSelect={setSelected} />
+          </Suspense>
+          <p className="text-xs text-gray-500">{t('browse.blurNote')}</p>
+          {/* One pin per restaurant: show everything it offers. */}
+          {shown.filter((l) => l.org_id === shown.find((x) => x.id === selected)?.org_id).map(card)}
+        </>
+      )}
     </div>
   )
 }

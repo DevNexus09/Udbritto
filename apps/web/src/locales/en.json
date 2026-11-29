@@ -51,7 +51,10 @@
     "org_not_verified": "Your organization is not verified yet",
     "not_editable": "This offer can no longer be changed",
     "quantity_below_claimed": "Quantity cannot go below what is already claimed",
-    "ai_failed": "Could not read the message. Please fill in the form yourself."
+    "ai_failed": "Could not read the message. Please fill in the form yourself.",
+    "window_invalid": "The end time must be after the start time",
+    "window_past": "The end time has already passed",
+    "restaurant_ingredients_only": "Restaurants can only request ingredients"
   },
   "nav": {
     "back": "← Back"
@@ -148,7 +151,21 @@
   },
   "browse": {
     "title": "Find food",
-    "empty": "No offers right now"
+    "empty": "No offers right now",
+    "filters": "Filters",
+    "any": "Any",
+    "price": "Price",
+    "sale": "For sale",
+    "maxPrice": "Max price per unit (৳)",
+    "mode": "Transport",
+    "maxMinutes": "Max travel time (minutes)",
+    "excludeAllergens": "Hide items containing",
+    "list": "List",
+    "map": "Map",
+    "km": "{{km}} km",
+    "minutes": "{{n}} min",
+    "transport": "Estimated transport cost (round trip)",
+    "blurNote": "Pins are approximate (~300 m). The exact address is shared after a request is accepted."
   },
   "kind": {
     "cooked_meal": "Cooked meal",
@@ -191,5 +208,32 @@
     "review": "Check the form below. Fields marked in yellow were guessed — please confirm them.",
     "clamped": "The pickup time was moved earlier to the food-safety limit: {{time}}",
     "or": "or fill it in yourself"
+  },
+  "mode": {
+    "rickshaw": "Rickshaw",
+    "cng": "CNG",
+    "bike": "Bike",
+    "van": "Van"
+  },
+  "need": {
+    "title": "My needs",
+    "near": "Needs near you",
+    "what": "What do you need?",
+    "maxBudget": "Total budget (৳, 0 = donations only)",
+    "windowStart": "Needed from",
+    "windowEnd": "Needed by",
+    "modes": "How can you collect?",
+    "post": "Post need",
+    "mine": "Posted needs",
+    "noneMine": "You have not posted any needs yet",
+    "noneNear": "No open needs nearby right now",
+    "close": "Close",
+    "donationOnly": "Donations only",
+    "budget": "Budget {{amount}}"
+  },
+  "needState": {
+    "open": "Open",
+    "closed": "Closed",
+    "expired": "Expired"
   }
 }

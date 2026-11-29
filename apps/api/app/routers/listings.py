@@ -25,6 +25,7 @@ from app.services.safety_rules import (
     load_hours,
 )
 from app.services.storage import photo_url, presign_photo_upload
+from app.services.transport import blur, estimates, load_rates, near, road_km
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 
@@ -174,11 +175,14 @@ async def withdraw_listing(
     return _out(listing, datetime.now(UTC))
 
 
+BROWSE_RADIUS_KM = 15
+
+
 @router.get("")
 async def browse(
     user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
 ) -> list[BrowseOut]:
-    """Open offers. Unverified users see them too (demo mode); they just can't order."""
+    """Open offers, nearest first. Unverified users see them too (demo mode); they can't order."""
     now = datetime.now(UTC)
     q = (
         select(Listing, Org)
@@ -190,18 +194,31 @@ async def browse(
             Org.verification_status == "approved",
         )
         .order_by(Listing.deadline)
-        .limit(100)
+        .limit(500)  # shortcut: sorted by distance in Python; fine at one-zone pilot volume
     )
     viewer = await db.get(Org, user.org_id) if user.org_id else None
-    if viewer is not None and viewer.type == "restaurant":
-        q = q.where(Listing.kind == "ingredient")  # cooked meals go to NGOs/kitchens only
-    rows = (await db.execute(q)).all()
-    return [
-        BrowseOut(
-            **_out(listing, now).model_dump(),
-            org_name_bn=org.name_bn,
-            org_type=org.type,
-            zone=org.zone,
+    if viewer is not None:
+        q = q.where(near(viewer.lat, viewer.lng, BROWSE_RADIUS_KM))
+        if viewer.type == "restaurant":
+            q = q.where(Listing.kind == "ingredient")  # cooked meals go to NGOs/kitchens only
+    rates = await load_rates(db)
+    out = []
+    for listing, org in (await db.execute(q)).all():
+        km = road_km(viewer.lat, viewer.lng, org.lat, org.lng) if viewer else None
+        if km is not None and km > BROWSE_RADIUS_KM:
+            continue
+        out.append(
+            BrowseOut(
+                **_out(listing, now).model_dump(),
+                org_name_bn=org.name_bn,
+                org_type=org.type,
+                zone=org.zone,
+                lat=blur(org.lat),
+                lng=blur(org.lng),
+                distance_km=None if km is None else round(km, 1),
+                transport=[] if km is None else estimates(rates, km),
+            )
         )
-        for listing, org in rows
-    ]
+    if viewer is not None:
+        out.sort(key=lambda x: x.distance_km or 0)
+    return out[:100]

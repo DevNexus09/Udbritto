@@ -14,6 +14,9 @@ const STATUS_STYLE = {
   suspended: 'bg-red-50 text-red-900',
 } as const
 
+const secondaryLink =
+  'block rounded-xl border border-green-700 py-3 text-center text-lg text-green-800'
+
 export function Home() {
   const { t } = useTranslation()
   const { user, logout } = useAuth()
@@ -83,12 +86,19 @@ export function Home() {
               {t('listing.mine')}
             </Link>
           )}
-          <Link
-            to="/browse"
-            className="block rounded-xl border border-green-700 py-3 text-center text-lg text-green-800"
-          >
+          <Link to="/browse" className={secondaryLink}>
             {t('browse.title')}
           </Link>
+          {org?.verification_status === 'approved' && (
+            <Link to="/needs" className={secondaryLink}>
+              {t('need.title')}
+            </Link>
+          )}
+          {org?.type === 'restaurant' && org.verification_status === 'approved' && (
+            <Link to="/needs/near" className={secondaryLink}>
+              {t('need.near')}
+            </Link>
+          )}
         </nav>
       )}
 

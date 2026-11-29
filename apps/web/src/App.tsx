@@ -1,15 +1,23 @@
+import { lazy, Suspense, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth } from './auth'
 import { LangToggle } from './LangToggle'
-import { Admin } from './routes/Admin'
-import { AdminOrg } from './routes/AdminOrg'
-import { Browse } from './routes/Browse'
 import { Home } from './routes/Home'
-import { ListingEditor } from './routes/ListingEditor'
 import { Login } from './routes/Login'
-import { MyListings } from './routes/MyListings'
-import { Onboarding } from './routes/Onboarding'
+
+// Code-split every other page: Onboarding and ListingEditor pull in MapLibre, which
+// must stay out of the first load to keep browse interactive on 3G.
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
+  lazy(() => load().then((m) => ({ default: m[name] })))
+const Admin = page(() => import('./routes/Admin'), 'Admin')
+const AdminOrg = page(() => import('./routes/AdminOrg'), 'AdminOrg')
+const Browse = page(() => import('./routes/Browse'), 'Browse')
+const ListingEditor = page(() => import('./routes/ListingEditor'), 'ListingEditor')
+const MyListings = page(() => import('./routes/MyListings'), 'MyListings')
+const Needs = page(() => import('./routes/Needs'), 'Needs')
+const NeedsNear = page(() => import('./routes/NeedsNear'), 'NeedsNear')
+const Onboarding = page(() => import('./routes/Onboarding'), 'Onboarding')
 
 function Shell() {
   const { t } = useTranslation()
@@ -25,17 +33,21 @@ function Shell() {
       </header>
       <main>
         {ready ? (
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/onboarding" element={<Onboarding />} />
-            <Route path="/admin" element={<Admin />} />
-            <Route path="/admin/orgs/:id" element={<AdminOrg />} />
-            <Route path="/browse" element={<Browse />} />
-            <Route path="/listings/mine" element={<MyListings />} />
-            <Route path="/listings/new" element={<ListingEditor />} />
-            <Route path="/listings/:id/edit" element={<ListingEditor />} />
-          </Routes>
+          <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/onboarding" element={<Onboarding />} />
+              <Route path="/admin" element={<Admin />} />
+              <Route path="/admin/orgs/:id" element={<AdminOrg />} />
+              <Route path="/browse" element={<Browse />} />
+              <Route path="/listings/mine" element={<MyListings />} />
+              <Route path="/listings/new" element={<ListingEditor />} />
+              <Route path="/listings/:id/edit" element={<ListingEditor />} />
+              <Route path="/needs" element={<Needs />} />
+              <Route path="/needs/near" element={<NeedsNear />} />
+            </Routes>
+          </Suspense>
         ) : (
           <p className="text-gray-500">{t('loading')}</p>
         )}

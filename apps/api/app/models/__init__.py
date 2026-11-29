@@ -46,8 +46,9 @@ class Org(Base):
     type: Mapped[str] = mapped_column(String(20))
     name_bn: Mapped[str] = mapped_column(String(200))
     name_en: Mapped[str | None] = mapped_column(String(200))
-    # Phase 4 adds a generated geography(Point) column + GiST index from these for ST_DWithin.
-    lat: Mapped[float]
+    # shortcut: plain lat/lng + bounding box + haversine (app/services/transport.py), no PostGIS.
+    # Add a geography(Point) column + GiST index if orgs grow past ~10k.
+    lat: Mapped[float] = mapped_column(index=True)
     lng: Mapped[float]
     address: Mapped[str] = mapped_column(String(500))
     zone: Mapped[str | None] = mapped_column(String(50))
@@ -156,4 +157,46 @@ class Listing(Base):
     pickup_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(14), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+TRANSPORT_MODES = ("rickshaw", "cng", "bike", "van")
+
+
+class TransportRate(Base):
+    """Admin-editable fare table. Defaults live in app/services/transport.py."""
+
+    __tablename__ = "transport_rates"
+
+    mode: Mapped[str] = mapped_column(String(10), primary_key=True)
+    base: Mapped[int]  # taka
+    per_km: Mapped[int]  # taka
+    kmh: Mapped[int]  # average city speed, for travel-time estimates
+
+
+NEED_STATUSES = ("open", "closed")
+
+
+class Need(Base):
+    __tablename__ = "needs"
+    __table_args__ = (
+        CheckConstraint("category IN ('cooked_meal', 'ingredient')", name="category"),
+        CheckConstraint(f"status IN {NEED_STATUSES}", name="status"),
+        CheckConstraint("quantity > 0", name="quantity"),
+        CheckConstraint("max_budget_total >= 0", name="max_budget_total"),
+        CheckConstraint("window_start < window_end", name="window"),
+        Index("ix_needs_open_window_end", "window_end", postgresql_where="status = 'open'"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    category: Mapped[str] = mapped_column(String(12))
+    what: Mapped[str] = mapped_column(String(500))
+    quantity: Mapped[float]
+    unit: Mapped[str] = mapped_column(String(8))
+    max_budget_total: Mapped[int] = mapped_column(default=0)  # whole taka; 0 = donations only
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    transport_modes: Mapped[list[str]] = mapped_column(ARRAY(String(10)), default=list)
+    status: Mapped[str] = mapped_column(String(8), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

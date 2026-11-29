@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps import admin_user
-from app.models import AuditLog, Org, SafetyRule, User, VerificationDoc
-from app.schemas.listings import SafetyRuleIn
+from app.models import AuditLog, Org, SafetyRule, TransportRate, User, VerificationDoc
+from app.schemas.listings import SafetyRuleIn, TransportRateIn
 from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
 from app.services.safety_rules import DEFAULT_HOURS
 from app.services.storage import presign_doc_view
+from app.services.transport import DEFAULT_RATES
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(admin_user)])
 
@@ -107,3 +108,30 @@ async def edit_safety_rule(
     )
     await db.commit()
     return {storage: body.max_hours}
+
+
+@router.patch("/transport-rates/{mode}")
+async def edit_transport_rate(
+    mode: str,
+    body: TransportRateIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> TransportRateIn:
+    if mode not in DEFAULT_RATES:
+        raise HTTPException(404, "not_found")
+    rate = await db.get(TransportRate, mode, with_for_update=True)
+    before = (rate.base, rate.per_km, rate.kmh) if rate else DEFAULT_RATES[mode]
+    if rate is None:
+        rate = TransportRate(mode=mode)
+        db.add(rate)
+    rate.base, rate.per_km, rate.kmh = body.base, body.per_km, body.kmh
+    db.add(
+        AuditLog(
+            actor_id=admin.id,
+            action="transport_rate.edit",
+            entity_id=mode,
+            detail={"from": list(before), "to": [body.base, body.per_km, body.kmh]},
+        )
+    )
+    await db.commit()
+    return body

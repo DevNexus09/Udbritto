@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.schemas.orgs import OrgType
 from app.services.safety_rules import Kind, Storage
+from app.services.transport import Estimate
 
 Unit = Literal["portion", "kg", "pcs", "pack"]
 Allergen = Literal["nuts", "dairy", "gluten", "shellfish", "egg", "soy", "beef", "pork"]
@@ -60,6 +61,16 @@ class BrowseOut(ListingOut):
     org_name_bn: str
     org_type: OrgType
     zone: str | None
+    lat: float  # blurred ~300 m
+    lng: float
+    distance_km: float | None  # None when the viewer has no org location (demo mode)
+    transport: list[Estimate]
+
+
+class TransportRateIn(BaseModel):
+    base: int = Field(ge=0, le=10_000)
+    per_km: int = Field(ge=0, le=1_000)
+    kmh: int = Field(ge=1, le=120)
 
 
 class PhotoIn(BaseModel):

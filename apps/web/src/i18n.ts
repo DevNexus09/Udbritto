@@ -29,4 +29,12 @@ export function fmtTime(iso: string): string {
   })
 }
 
+// <input type="datetime-local"> works in local time without an offset.
+export const toLocal = (iso: string | null | undefined) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+export const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null)
+
 export default i18n
