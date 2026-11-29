@@ -2081,7 +2081,7 @@ requires-dist = [
     { name = "pyjwt", specifier = ">=2.15.1" },
     { name = "pywebpush", specifier = ">=2.5.0" },
     { name = "sentry-sdk", extras = ["fastapi"], specifier = ">=3.0.1" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
 
