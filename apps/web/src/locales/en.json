@@ -38,7 +38,20 @@
     "invalid_transition": "Not allowed in this state",
     "org_suspended": "Organization is suspended",
     "manager_only": "Only a manager can do this",
-    "not_found": "Not found"
+    "not_found": "Not found",
+    "deadline_past_cap": "The pickup deadline is later than the food-safety limit",
+    "deadline_past": "The pickup deadline has already passed",
+    "pickup_after_deadline": "Pickup start must be before the deadline",
+    "cooked_at_required": "Enter when it was cooked",
+    "cooked_at_future": "Cooking time cannot be in the future",
+    "expiry_date_required": "Enter the expiry date",
+    "storage_kind_mismatch": "This storage type does not fit this kind of food",
+    "invalid_photo": "Photo problem, please upload again",
+    "restaurant_only": "Only restaurants can post offers",
+    "org_not_verified": "Your organization is not verified yet",
+    "not_editable": "This offer can no longer be changed",
+    "quantity_below_claimed": "Quantity cannot go below what is already claimed",
+    "ai_failed": "Could not read the message. Please fill in the form yourself."
   },
   "nav": {
     "back": "← Back"
@@ -100,5 +113,83 @@
     "approve": "Approve",
     "reject": "Reject",
     "suspend": "Suspend"
+  },
+  "listing": {
+    "mine": "My offers",
+    "newTitle": "Post a new offer",
+    "editTitle": "Edit offer",
+    "kind": "What kind of food?",
+    "title": "Name of the food",
+    "quantity": "Quantity",
+    "unit": "Unit",
+    "donation": "Free (donation)",
+    "price": "Price per {{unit}} (৳)",
+    "storage": "How is it stored?",
+    "cookedAt": "When was it cooked?",
+    "expiry": "Expiry date (printed)",
+    "pickupFrom": "Pickup from",
+    "deadline": "Pickup by",
+    "cap": "Food-safety limit: no later than {{time}}",
+    "allergens": "Contains",
+    "description": "Notes (optional)",
+    "photos": "Photos (up to 4)",
+    "addPhotos": "Add photos",
+    "removePhoto": "Remove photo",
+    "hygiene": "I confirm this food was prepared and stored hygienically, in the way described above.",
+    "publish": "Publish",
+    "save": "Save",
+    "edit": "Edit",
+    "withdraw": "Withdraw",
+    "withdrawConfirm": "Withdraw this offer?",
+    "noneMine": "You have not posted any offers yet.",
+    "free": "Free",
+    "perUnit": "{{price}}/{{unit}}",
+    "until": "Pick up by {{time}}"
+  },
+  "browse": {
+    "title": "Find food",
+    "empty": "No offers right now"
+  },
+  "kind": {
+    "cooked_meal": "Cooked meal",
+    "ingredient": "Ingredient"
+  },
+  "unit": {
+    "portion": "portion",
+    "kg": "kg",
+    "pcs": "pcs",
+    "pack": "pack"
+  },
+  "storage": {
+    "hot_held": "Kept hot (63 °C+)",
+    "ambient_cooked": "Cooked, room temperature",
+    "chilled": "Chilled (5 °C or below)",
+    "sealed": "Sealed / packaged",
+    "whole_produce": "Whole produce"
+  },
+  "allergen": {
+    "nuts": "Nuts",
+    "dairy": "Dairy",
+    "gluten": "Gluten",
+    "shellfish": "Shellfish",
+    "egg": "Egg",
+    "soy": "Soy",
+    "beef": "Beef",
+    "pork": "Pork"
+  },
+  "listingState": {
+    "active": "Active",
+    "fully_claimed": "Fully claimed",
+    "expired": "Expired",
+    "withdrawn": "Withdrawn"
+  },
+  "ai": {
+    "title": "Paste or type your message",
+    "placeholder": "e.g. 40 plates of chicken biryani left tonight, pick up by 10, 50 taka a plate",
+    "parse": "Fill the form",
+    "parsing": "Reading…",
+    "review": "Check the form below. Fields marked in yellow were guessed — please confirm them.",
+    "clamped": "The pickup time was moved earlier to the food-safety limit: {{time}}",
+    "or": "or fill it in yourself"
   }
 }

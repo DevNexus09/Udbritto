@@ -22,4 +22,11 @@ export function digits(s: string): string {
   return i18n.language === 'bn' ? s.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]) : s
 }
 
+export function fmtTime(iso: string): string {
+  return new Date(iso).toLocaleString(i18n.language === 'bn' ? 'bn-BD' : 'en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+}
+
 export default i18n

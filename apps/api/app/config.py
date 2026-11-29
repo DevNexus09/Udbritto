@@ -34,6 +34,15 @@ class Settings(BaseSettings):
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""
     r2_docs_bucket: str = "udbritto-docs"
+    # Photos bucket: public read (R2 public URL or custom domain), CORS allowing PUT.
+    r2_photos_bucket: str = "udbritto-photos"
+    photos_public_url: str = "https://photos.example.invalid"
+
+    # Empty: the SDK finds its own credentials (ANTHROPIC_API_KEY env or `ant auth login`).
+    anthropic_api_key: str = ""
+    # Switch to claude-haiku-5-5 only if it scores the same on tests/eval (PLAN §4).
+    ai_model: str = "claude-opus-5-5"
+    ai_parses_per_org_per_day: int = 30
 
     cors_origins: list[str] = ["http://localhost:5173"]
     # API and web app must share a site (e.g. api.udbritto.com + app.udbritto.com) for Lax.

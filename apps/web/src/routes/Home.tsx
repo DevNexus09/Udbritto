@@ -76,6 +76,22 @@ export function Home() {
         </section>
       )}
 
+      {me && (
+        <nav className="space-y-2">
+          {org?.type === 'restaurant' && org.verification_status === 'approved' && (
+            <Link to="/listings/mine" className={`${primaryBtn} block text-center`}>
+              {t('listing.mine')}
+            </Link>
+          )}
+          <Link
+            to="/browse"
+            className="block rounded-xl border border-green-700 py-3 text-center text-lg text-green-800"
+          >
+            {t('browse.title')}
+          </Link>
+        </nav>
+      )}
+
       {me?.is_admin && (
         <Link to="/admin" className="block text-green-800 underline">
           {t('admin.title')}

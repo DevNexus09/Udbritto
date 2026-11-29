@@ -7,8 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps import admin_user
-from app.models import AuditLog, Org, User, VerificationDoc
+from app.models import AuditLog, Org, SafetyRule, User, VerificationDoc
+from app.schemas.listings import SafetyRuleIn
 from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
+from app.services.safety_rules import DEFAULT_HOURS
 from app.services.storage import presign_doc_view
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(admin_user)])
@@ -78,3 +80,30 @@ async def review_org(
     )
     await db.commit()
     return OrgOut.model_validate(org)
+
+
+@router.patch("/safety-rules/{storage}")
+async def edit_safety_rule(
+    storage: str,
+    body: SafetyRuleIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, int]:
+    if storage not in DEFAULT_HOURS:
+        raise HTTPException(404, "not_found")
+    rule = await db.get(SafetyRule, storage, with_for_update=True)
+    before = rule.max_hours if rule else DEFAULT_HOURS[storage]
+    if rule is None:
+        rule = SafetyRule(storage=storage, max_hours=body.max_hours)
+        db.add(rule)
+    rule.max_hours = body.max_hours
+    db.add(
+        AuditLog(
+            actor_id=admin.id,
+            action="safety_rule.edit",
+            entity_id=storage,
+            detail={"from": before, "to": body.max_hours},
+        )
+    )
+    await db.commit()
+    return {storage: body.max_hours}

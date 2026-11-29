@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, MetaData, String, func
-from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Stable constraint names so Alembic autogenerate produces clean diffs.
@@ -108,4 +108,52 @@ class RefreshToken(Base):
     family_id: Mapped[uuid.UUID] = mapped_column(index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+STORAGES = ("hot_held", "ambient_cooked", "chilled", "sealed", "whole_produce")
+LISTING_STATUSES = ("active", "fully_claimed", "withdrawn")  # "expired" is computed from deadline
+
+
+class SafetyRule(Base):
+    """Admin-editable max hours per storage type. What each rule counts from lives in code."""
+
+    __tablename__ = "safety_rules"
+
+    storage: Mapped[str] = mapped_column(String(16), primary_key=True)
+    max_hours: Mapped[int]
+
+
+class Listing(Base):
+    __tablename__ = "listings"
+    __table_args__ = (
+        CheckConstraint("kind IN ('cooked_meal', 'ingredient')", name="kind"),
+        CheckConstraint(f"storage IN {STORAGES}", name="storage"),
+        CheckConstraint(f"status IN {LISTING_STATUSES}", name="status"),
+        CheckConstraint("qty_remaining >= 0", name="qty_remaining"),
+        CheckConstraint("price_per_unit >= 0", name="price_per_unit"),
+        Index(
+            "ix_listings_active_deadline",
+            "deadline",
+            postgresql_where="status = 'active'",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    title_bn: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    quantity: Mapped[float]
+    qty_remaining: Mapped[float]
+    unit: Mapped[str] = mapped_column(String(8))  # portion | kg | pcs | pack
+    price_per_unit: Mapped[int] = mapped_column(default=0)  # whole taka; 0 = donation
+    storage: Mapped[str] = mapped_column(String(16))
+    cooked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expiry_date: Mapped[date | None]
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(String(12)), default=list)
+    photos: Mapped[list[str]] = mapped_column(ARRAY(String(200)), default=list)  # R2 keys
+    pickup_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(14), default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

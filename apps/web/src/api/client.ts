@@ -46,6 +46,60 @@ export type AdminOrg = {
 }
 export type ReviewAction = 'approve' | 'reject' | 'suspend'
 
+export const KINDS = ['cooked_meal', 'ingredient'] as const
+export const UNITS = ['portion', 'kg', 'pcs', 'pack'] as const
+export const STORAGES = ['hot_held', 'ambient_cooked', 'chilled', 'sealed', 'whole_produce'] as const
+export const ALLERGENS = ['nuts', 'dairy', 'gluten', 'shellfish', 'egg', 'soy', 'beef', 'pork'] as const
+export type Kind = (typeof KINDS)[number]
+export type Unit = (typeof UNITS)[number]
+export type Storage = (typeof STORAGES)[number]
+export type Allergen = (typeof ALLERGENS)[number]
+export type SafetyRule = {
+  storage: Storage
+  max_hours: number
+  base: 'cooked_at' | 'expiry_date' | 'posted_at'
+  kinds: Kind[]
+}
+export type ListingIn = {
+  kind: Kind
+  title_bn: string
+  description: string | null
+  quantity: number
+  unit: Unit
+  price_per_unit: number
+  storage: Storage
+  cooked_at: string | null // ISO with offset
+  expiry_date: string | null // YYYY-MM-DD
+  allergens: Allergen[]
+  photos: string[] // R2 keys
+  pickup_from: string
+  deadline: string
+  hygiene_ok: true
+}
+export type Listing = Omit<ListingIn, 'hygiene_ok'> & {
+  id: string
+  org_id: string
+  qty_remaining: number
+  photo_urls: string[]
+  state: 'active' | 'expired' | 'fully_claimed' | 'withdrawn'
+  created_at: string
+}
+export type AiDraft = {
+  kind: Kind
+  title_bn: string
+  quantity: number | null
+  unit: Unit
+  price_per_unit: number | null
+  storage: Storage
+  cooked_at: string | null
+  expiry_date: string | null
+  deadline: string | null
+  allergens: Allergen[]
+  notes: string | null
+  uncertain_fields: string[]
+}
+export type BrowseListing = Listing & { org_name_bn: string; org_type: OrgType; zone: string | null }
+
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
@@ -85,11 +139,20 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
   return (res.status === 204 ? undefined : await res.json()) as T
 }
 
-function post<T>(path: string, body?: unknown): Promise<T> {
+function post<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
   return request<T>(path, {
-    method: 'POST',
+    method,
     body: body ? JSON.stringify(body) : undefined,
   })
+}
+
+async function putToR2(url: string, body: Blob): Promise<void> {
+  const res = await fetch(url, {
+    method: 'PUT',
+    body,
+    headers: { 'Content-Type': body.type },
+  }).catch(() => null)
+  if (!res?.ok) throw new ApiError(res ? 'upload_failed' : 'network', res?.status ?? 0)
 }
 
 let inflight: Promise<User | null> | null = null
@@ -131,17 +194,27 @@ export const api = {
       kind,
       content_type: file.type,
     })
-    // Straight to R2: the file never passes through the API.
-    const res = await fetch(upload_url, {
-      method: 'PUT',
-      body: file,
-      headers: { 'Content-Type': file.type },
-    }).catch(() => null)
-    if (!res?.ok) throw new ApiError(res ? 'upload_failed' : 'network', res?.status ?? 0)
+    await putToR2(upload_url, file) // straight to R2: the file never passes through the API
   },
 
   adminOrgs: (status: OrgStatus) => request<Org[]>(`/admin/orgs?status=${status}`),
   adminOrg: (id: string) => request<AdminOrg>(`/admin/orgs/${id}`),
   review: (id: string, action: ReviewAction, note: string) =>
     post<Org>(`/admin/orgs/${id}/review`, { action, note: note || null }),
+
+  safetyRules: () => request<SafetyRule[]>('/listings/rules'),
+  browse: () => request<BrowseListing[]>('/listings'),
+  myListings: () => request<Listing[]>('/listings/mine'),
+  createListing: (body: ListingIn) => post<Listing>('/listings', body),
+  editListing: (id: string, body: ListingIn) => post<Listing>(`/listings/${id}`, body, 'PUT'),
+  withdrawListing: (id: string) => post<Listing>(`/listings/${id}/withdraw`),
+  parseListing: (text: string) =>
+    post<{ draft: AiDraft; cap: string | null; clamped: boolean }>('/ai/parse-listing', { text }),
+  async uploadPhoto(photo: Blob): Promise<{ key: string; url: string }> {
+    const out = await post<{ key: string; url: string; upload_url: string }>('/listings/photos', {
+      content_type: photo.type,
+    })
+    await putToR2(out.upload_url, photo)
+    return out
+  },
 }

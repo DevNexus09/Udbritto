@@ -4,8 +4,11 @@ import { AuthProvider, useAuth } from './auth'
 import { LangToggle } from './LangToggle'
 import { Admin } from './routes/Admin'
 import { AdminOrg } from './routes/AdminOrg'
+import { Browse } from './routes/Browse'
 import { Home } from './routes/Home'
+import { ListingEditor } from './routes/ListingEditor'
 import { Login } from './routes/Login'
+import { MyListings } from './routes/MyListings'
 import { Onboarding } from './routes/Onboarding'
 
 function Shell() {
@@ -28,6 +31,10 @@ function Shell() {
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="/admin/orgs/:id" element={<AdminOrg />} />
+            <Route path="/browse" element={<Browse />} />
+            <Route path="/listings/mine" element={<MyListings />} />
+            <Route path="/listings/new" element={<ListingEditor />} />
+            <Route path="/listings/:id/edit" element={<ListingEditor />} />
           </Routes>
         ) : (
           <p className="text-gray-500">{t('loading')}</p>

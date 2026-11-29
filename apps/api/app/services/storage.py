@@ -37,3 +37,15 @@ def presign_doc_view(key: str) -> str:
     return str(
         _client().generate_presigned_url("get_object", Params=params, ExpiresIn=VIEW_SECONDS)
     )
+
+
+def presign_photo_upload(key: str, content_type: str) -> str:
+    # shortcut: same no-size-cap limit as docs; the client compresses to ~200 KB first.
+    params = {"Bucket": get_settings().r2_photos_bucket, "Key": key, "ContentType": content_type}
+    return str(
+        _client().generate_presigned_url("put_object", Params=params, ExpiresIn=UPLOAD_SECONDS)
+    )
+
+
+def photo_url(key: str) -> str:
+    return f"{get_settings().photos_public_url.rstrip('/')}/{key}"

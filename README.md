@@ -30,6 +30,12 @@ In dev, OTP codes are printed to the API log (`SMS to +880…: Udbritto কো�
 cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run mypy app tests && uv run pytest -q
 ```
 
+Listing-parser eval (real Claude calls, needs `ANTHROPIC_API_KEY`; run before any prompt or model change, target ≥90% per field):
+
+```bash
+cd apps/api && RUN_EVAL=1 uv run pytest tests/eval -s
+```
+
 ```bash
 cd apps/web && npm run lint && npm run build
 ```
