@@ -1,0 +1,28 @@
+{
+  "appName": "Udbritto",
+  "tagline": "One kitchen's surplus, another kitchen's meal",
+  "login": {
+    "title": "Log in",
+    "phoneLabel": "Mobile number",
+    "phonePlaceholder": "017XXXXXXXX",
+    "sendCode": "Send code",
+    "codeLabel": "6-digit code",
+    "codeSentTo": "Code sent to {{phone}}",
+    "verify": "Log in",
+    "changeNumber": "Change number"
+  },
+  "home": {
+    "loggedIn": "You are logged in",
+    "phone": "Number: {{phone}}",
+    "logout": "Log out"
+  },
+  "lang": { "switch": "বাংলা" },
+  "loading": "Loading…",
+  "errors": {
+    "invalid_phone": "Enter a valid Bangladeshi mobile number",
+    "invalid_code": "The code is wrong or expired",
+    "too_many_requests": "Too many attempts, please try again later",
+    "network": "No internet connection, please try again",
+    "unknown": "Something went wrong"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "appName": "উদ্বৃত্ত",
+  "tagline": "এক রান্নাঘরের উদ্বৃত্ত, আরেক রান্নাঘরের খাবার",
+  "login": {
+    "title": "লগইন করুন",
+    "phoneLabel": "মোবাইল নম্বর",
+    "phonePlaceholder": "০১৭XXXXXXXX",
+    "sendCode": "কোড পাঠান",
+    "codeLabel": "৬ সংখ্যার কোড",
+    "codeSentTo": "{{phone}} নম্বরে কোড পাঠানো হয়েছে",
+    "verify": "লগইন",
+    "changeNumber": "নম্বর বদলান"
+  },
+  "home": {
+    "loggedIn": "আপনি লগইন করেছেন",
+    "phone": "নম্বর: {{phone}}",
+    "logout": "লগআউট"
+  },
+  "lang": { "switch": "English" },
+  "loading": "লোড হচ্ছে…",
+  "errors": {
+    "invalid_phone": "সঠিক বাংলাদেশি মোবাইল নম্বর দিন",
+    "invalid_code": "কোডটি ভুল বা মেয়াদ শেষ",
+    "too_many_requests": "অনেকবার চেষ্টা হয়েছে, কিছুক্ষণ পরে আবার চেষ্টা করুন",
+    "network": "ইন্টারনেট সংযোগ নেই, আবার চেষ্টা করুন",
+    "unknown": "কিছু একটা সমস্যা হয়েছে"
+  }
+}

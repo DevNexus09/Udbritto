@@ -1,0 +1,56 @@
+# Deploys on push to main once the repo variable DEPLOY_ENABLED is "true".
+# Needs secrets: GCP_WIF_PROVIDER, GCP_SERVICE_ACCOUNT, DATABASE_URL (Neon, direct, for migrations),
+# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; variables: GCP_PROJECT, GCP_REGION, API_URL.
+# Runtime secrets (DATABASE_URL pooled, JWT_SECRET, OTP_SECRET, ...) live in Cloud Run itself.
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  api:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Migrate Neon
+        working-directory: apps/api
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv sync --frozen --no-dev && uv run alembic upgrade head
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/deploy-cloudrun@v3
+        with:
+          service: udbritto-api
+          source: apps/api
+          project_id: ${{ vars.GCP_PROJECT }}
+          region: ${{ vars.GCP_REGION }}
+
+  web:
+    if: vars.DEPLOY_ENABLED == 'true'
+    needs: api
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+        env:
+          VITE_API_URL: ${{ vars.API_URL }}
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy apps/web/dist --project-name=udbritto
