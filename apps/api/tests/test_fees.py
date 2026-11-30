@@ -3,12 +3,12 @@ from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import AuditLog, Listing
-from app.services.fees import csv_safe, fee_math
+from app.models import AuditLog, Invoice, Listing, User
+from app.services.fees import csv_safe, fee_math, issue_invoices
 from app.services.safety_rules import DHAKA
 from tests.test_listings import meal
 from tests.test_orders import orgs, post_listing  # noqa: F401  (fixture)
@@ -46,6 +46,7 @@ async def test_ledger_invoices_and_impact(
     client: AsyncClient,
     orgs: dict[str, H],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
+    db: AsyncSession,
 ) -> None:
     monkeypatch.setattr(get_settings(), "fee_pct", Decimal(5))
     rest, ngo, admin = orgs["rest"], orgs["ngo"], orgs["admin"]
@@ -65,13 +66,8 @@ async def test_ledger_invoices_and_impact(
 
     month = datetime.now(DHAKA).strftime("%Y-%m")
     [inv] = (await client.get("/api/fees/invoices", headers=rest)).json()
-    assert (inv["month"], inv["orders"], inv["food_value"], inv["fee_amount"], inv["paid"]) == (
-        month,
-        2,
-        1450,
-        48 + 25,
-        False,
-    )
+    got = (inv["month"], inv["orders"], inv["food_value"], inv["fee_amount"], inv["status"])
+    assert got == (month, 2, 1450, 48 + 25, "open")  # not issued until the month is over
     assert (await client.get("/api/fees/invoices", headers=ngo)).json() == []
 
     r = await client.get(f"/api/fees/invoices/{month}/csv", headers=rest)
@@ -82,22 +78,64 @@ async def test_ledger_invoices_and_impact(
     assert len(r.text.strip().splitlines()) == 1
     assert (await client.get("/api/fees/invoices/2026-13/csv", headers=rest)).status_code == 422
 
-    # Admin: month overview, CSV for any org, mark paid once.
+    # Admin: month overview, CSV for any org.
     assert (await client.get(f"/api/admin/invoices?month={month}", headers=rest)).status_code == 403
     [row] = (await client.get(f"/api/admin/invoices?month={month}", headers=admin)).json()
-    paid_url = f"/api/admin/invoices/{row['org_id']}/{month}/paid"
     r = await client.get(f"/api/admin/invoices/{row['org_id']}/{month}/csv", headers=admin)
     assert len(r.text.strip().splitlines()) == 3
-    r = await client.post(paid_url, headers=admin)
-    assert (r.json()["paid"], r.json()["fee_amount"]) == (True, 73)
-    assert (await client.post(paid_url, headers=admin)).status_code == 404  # nothing left unpaid
 
-    # Impact: 19 + 10 + 10 portions delivered, ৳1450 paid for 29 sold ones.
+    # The month ends: the job issues one invoice (idempotently) and tells the restaurant.
+    next_month = datetime.now(DHAKA).replace(day=1) + timedelta(days=32)
+    assert await issue_invoices(db, next_month) == 1
+    assert await issue_invoices(db, next_month) == 0
+    assert (await client.get("/api/notifications", headers=rest)).json()["items"][0]["type"] == (
+        "invoice_ready"
+    )
+    [row] = (await client.get(f"/api/admin/invoices?month={month}", headers=admin)).json()
+    assert (row["status"], row["overdue"]) == ("issued", False)
+    inv_url = f"/api/admin/invoices/{row['id']}"
+
+    # A sale finished after the invoice went out lands in the next month, never the issued one.
+    await deliver(client, rest, ngo, await post_listing(client, rest), 1, 1)
+    months = [i["month"] for i in (await client.get("/api/fees/invoices", headers=rest)).json()]
+    assert months == [next_month.strftime("%Y-%m"), month]
+
+    await db.execute(update(Invoice).values(issued_at=datetime.now(UTC) - timedelta(days=16)))
+    await db.commit()
+    [row] = (await client.get(f"/api/admin/invoices?month={month}", headers=admin)).json()
+    assert row["overdue"] is True
+
+    # Paid -> unpaid -> paid, each audited; void only from issued.
+    r = await client.post(f"{inv_url}/paid", json={"paid_ref": "BK123"}, headers=admin)
+    assert (r.json()["status"], r.json()["paid_ref"], r.json()["overdue"]) == (
+        "paid",
+        "BK123",
+        False,
+    )
+    r = await client.post(f"{inv_url}/paid", json={"paid_ref": "BK123"}, headers=admin)
+    assert r.status_code == 409
+    r = await client.post(f"{inv_url}/void", json={"reason": "ভুল"}, headers=admin)
+    assert r.status_code == 409
+    r = await client.post(f"{inv_url}/unpaid", json={"reason": "ভুল এন্ট্রি"}, headers=admin)
+    assert (r.json()["status"], r.json()["paid_at"]) == ("issued", None)
+    actions = (
+        await db.scalars(select(AuditLog.action).where(AuditLog.action.like("invoice.%")))
+    ).all()
+    assert actions == ["invoice.paid", "invoice.unpaid"]
+
+    # Invoices are the managers' business.
+    await db.execute(update(User).where(User.org_id == row["org_id"]).values(role="staff"))
+    await db.commit()
+    r = await client.get("/api/fees/invoices", headers=rest)
+    assert (r.status_code, r.json()["detail"]) == (403, "manager_only")
+
+    # Impact: 19 + 10 + 10 + 1 portions delivered, ৳1500 paid for 30 sold ones.
     imp = (await client.get("/api/impact")).json()  # public, no auth
-    assert (imp["orders"], imp["meals"], imp["taka_paid"], imp["orgs"]) == (3, 39, 1450, 1)
-    assert imp["taka_saved"] == 29 * (100 - 50) + 10 * 100
-    assert imp["co2e_kg"] == round(39 * 0.4 * 2.5)
-    assert (await client.get("/api/impact/me", headers=rest)).json()["meals"] == 39
+    assert (imp["orders"], imp["meals"], imp["taka_paid"], imp["orgs"]) == (4, 40, 1500, 1)
+    assert imp["taka_saved"] == 30 * (100 - 50) + 10 * 100
+    assert imp["co2e_kg"] == round(40 * 0.4 * 2.5)
+    me = (await client.get("/api/impact/me", headers=rest)).json()
+    assert (me["meals"], me["by_month"][-1]["meals"], me["by_month"][-1]["orders"]) == (40, 40, 4)
     assert (await client.get("/api/impact/me", headers=orgs["ngo2"])).json()["orders"] == 0
 
 

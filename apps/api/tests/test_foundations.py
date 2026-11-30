@@ -81,16 +81,17 @@ async def test_jobs_record_runs_and_health(
     r = await client.get(health)
     assert (r.status_code, r.json()) == (
         503,
-        {"deadline-reminders": "ok", "orphan-photos": "stale"},
+        {
+            "deadline-reminders": "ok",
+            "orphan-photos": "stale",
+            "order-lifecycle": "stale",
+            "notify-drain": "stale",
+            "monthly-invoices": "stale",
+        },
     )
-    db.add(
-        JobRun(
-            name="orphan-photos",
-            started_at=datetime.now(UTC),
-            finished_at=datetime.now(UTC),
-            ok=True,
-        )
-    )
+    for name in ("orphan-photos", "order-lifecycle", "notify-drain", "monthly-invoices"):
+        now = datetime.now(UTC)
+        db.add(JobRun(name=name, started_at=now, finished_at=now, ok=True))
     await db.commit()
     assert (await client.get(health)).status_code == 200
     run.finished_at = datetime.now(UTC) - timedelta(minutes=21)  # older than 2 × 10 min

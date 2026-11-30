@@ -12,6 +12,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     false,
     func,
     text,
@@ -61,6 +62,8 @@ class User(Base):
     role: Mapped[str | None] = mapped_column(String(8))  # manager | staff
     # Notification types this user doesn't want pushed (the bell still lists them).
     muted: Mapped[list[str]] = mapped_column(ARRAY(String(24)), default=list, server_default="{}")
+    # Email critical events when the user has no working push subscription (PLAN N5).
+    email_fallback: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     # Set by DELETE /auth/me: the row stays (orders point at it) but the phone is scrubbed.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -112,6 +115,7 @@ class VerificationDoc(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_log_action_entity_at", "action", "entity_id", "at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
@@ -156,7 +160,7 @@ class RefreshToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     # All tokens from one login share a family; reuse of a rotated token revokes the family.
     family_id: Mapped[uuid.UUID] = mapped_column(index=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -188,6 +192,7 @@ class Listing(Base):
             postgresql_where="status = 'active'",
         ),
         Index("ix_listings_active_kind_unit", "kind", "unit", postgresql_where="status = 'active'"),
+        Index("ix_listings_org_created", "org_id", "created_at"),
         # One listing per AI parse, so the edit rate counts each draft once.
         Index(
             "uq_listings_ai_parse_id",
@@ -275,7 +280,10 @@ ORDER_STATUSES = (
     "cancelled",
     "disputed",
     "resolved",
+    "expired",  # never accepted before the listing deadline (order-lifecycle job)
+    "no_show",  # accepted but not picked up by deadline + 60 min (order-lifecycle job)
 )
+ORDER_ACTORS = ("donor", "recipient", "admin", "system")
 CONDITIONS = ("ok", "concerns", "unsafe")
 DELIVERY_MODES = ("self", "rider", "restaurant_delivery")
 
@@ -291,6 +299,7 @@ class Order(Base):
         CheckConstraint("qty_requested > 0", name="qty_requested"),
         CheckConstraint("qty_accepted > 0 AND qty_accepted <= qty_requested", name="qty_accepted"),
         CheckConstraint("qty_received >= 0", name="qty_received"),
+        CheckConstraint("no_show_by IN ('donor', 'recipient')", name="no_show_by"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -300,6 +309,9 @@ class Order(Base):
     need_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("needs.id"), index=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(String(16), default="requested", index=True)
+    no_show_by: Mapped[str | None] = mapped_column(String(10))  # who failed the pickup
+    # Picked up but never confirmed within 24 h: completed by the job with qty_received = accepted.
+    auto_completed: Mapped[bool] = mapped_column(server_default=false())
     qty_requested: Mapped[Decimal] = mapped_column(Numeric(10, 1))
     qty_accepted: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
     # Snapshots taken when requested, so later listing edits don't rewrite the order or invoice.
@@ -326,14 +338,37 @@ class Order(Base):
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"))
     resolution_note: Mapped[str | None] = mapped_column(String(1000))
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # deadline push
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class OrderEvent(Base):
+    """One status change of an order, written by app/services/orders.transition only."""
+
+    __tablename__ = "order_events"
+    __table_args__ = (CheckConstraint(f"actor_kind IN {ORDER_ACTORS}", name="actor_kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    actor_kind: Mapped[str] = mapped_column(String(10))
+    from_status: Mapped[str | None] = mapped_column(String(16))  # None when the order is created
+    to_status: Mapped[str] = mapped_column(String(16))
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
 
 class FeeEntry(Base):
     """One completed sale, billed monthly to the selling restaurant (PLAN §1.6, Phase 8)."""
 
     __tablename__ = "fee_ledger"
-    __table_args__ = (Index("ix_fee_ledger_org_month", "org_id", "invoice_month"),)
+    __table_args__ = (
+        Index("ix_fee_ledger_org_month", "org_id", "invoice_month"),
+        Index("ix_fee_ledger_invoice_month", "invoice_month"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), unique=True)
@@ -343,6 +378,33 @@ class FeeEntry(Base):
     fee_amount: Mapped[int]  # whole taka
     invoice_month: Mapped[str] = mapped_column(String(7))  # YYYY-MM in Dhaka time
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+INVOICE_STATUSES = ("open", "issued", "paid", "void")
+
+
+class Invoice(Base):
+    """Monthly snapshot of one restaurant's fee ledger, issued by the monthly-invoices job.
+    The ledger stays the source of truth; fees recorded later land in a later month."""
+
+    __tablename__ = "invoices"
+    __table_args__ = (
+        CheckConstraint(f"status IN {INVOICE_STATUSES}", name="status"),
+        UniqueConstraint("org_id", "month"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"))
+    month: Mapped[str] = mapped_column(String(7))  # YYYY-MM, Dhaka time
+    total_food_value: Mapped[int]  # taka
+    total_fee: Mapped[int]  # taka
+    status: Mapped[str] = mapped_column(String(8), default="issued")
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_ref: Mapped[str | None] = mapped_column(String(100))  # bKash trx id, receipt no.
+    paid_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    voided_reason: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -378,7 +440,11 @@ class Notification(Base):
     """In-app bell entry. Text is rendered from type + payload when read (app/services/notify)."""
 
     __tablename__ = "notifications"
-    __table_args__ = (Index("ix_notifications_user_created", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+        Index("ix_notifications_created_at", "created_at"),  # purge
+        Index("ix_notifications_unread", "user_id", postgresql_where="read_at IS NULL"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -386,6 +452,33 @@ class Notification(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+OUTBOX_CHANNELS = ("push", "email")
+
+
+class NotifyOutbox(Base):
+    """One delivery (push or email) of a bell notification. Written in the caller's transaction,
+    sent right after commit, retried by the notify-drain job (app/services/notify.py)."""
+
+    __tablename__ = "notify_outbox"
+    __table_args__ = (
+        CheckConstraint(f"channel IN {OUTBOX_CHANNELS}", name="channel"),
+        Index("ix_notify_outbox_due", "next_attempt_at", postgresql_where="sent_at IS NULL"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    notification_id: Mapped[int] = mapped_column(
+        ForeignKey("notifications.id", ondelete="CASCADE"), index=True
+    )
+    channel: Mapped[str] = mapped_column(String(5))
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(200))
 
 
 class AssistantMessage(Base):

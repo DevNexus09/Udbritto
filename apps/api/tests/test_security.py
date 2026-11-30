@@ -84,7 +84,7 @@ async def test_other_orgs_data_is_unreachable(
         ("POST", f"/api/orders/{oid}/decline", {"reason": None}),
         ("POST", f"/api/orders/{oid}/cancel", {"reason": "late"}),
         ("POST", f"/api/orders/{oid}/transport", {"mode": "self", "cost": 0}),
-        ("POST", f"/api/orders/{oid}/photo", {"content_type": "image/jpeg"}),
+        ("POST", f"/api/orders/{oid}/photo", {"content_type": "image/jpeg", "size": 1000}),
         ("POST", f"/api/needs/{nid}/close", None),
         ("GET", f"/api/needs/{nid}/matches", None),
     ):
@@ -122,9 +122,8 @@ async def test_export_and_delete_account(
     assert (await client.delete("/api/auth/me", headers=ngo)).status_code == 204
     assert (await client.get("/api/auth/me", headers=ngo)).status_code == 401  # token dead now
     detail = (await client.get(f"/api/orders/{oid}", headers=rest)).json()
-    # The org's business number stays with the order; the person's own phone is gone (export above).
-    assert detail["recipient_contact"]["phones"] == ["+8801811111111"]
-    assert detail["status"] == "completed"  # but the order history stays
+    # The order history stays; a closed order shows no contacts (PLAN R5).
+    assert (detail["status"], detail["recipient_contact"]) == ("completed", None)
 
     again = await login(client, "01733333333")  # the number can sign up afresh
     assert (await client.get("/api/orgs/me", headers=again)).json()["org"] is None

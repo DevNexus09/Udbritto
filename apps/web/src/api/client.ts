@@ -244,6 +244,8 @@ export type OrderStatus =
   | 'cancelled'
   | 'disputed'
   | 'resolved'
+  | 'expired' // never accepted before the deadline
+  | 'no_show' // accepted but not picked up in time
 export const DELIVERY_MODES = ['self', 'rider', 'restaurant_delivery'] as const
 export const CONDITIONS = ['ok', 'concerns', 'unsafe'] as const
 export type DeliveryMode = (typeof DELIVERY_MODES)[number]
@@ -270,6 +272,8 @@ export type Order = {
   need_id: string | null // the recipient's need this order was placed for
   side: 'donor' | 'recipient' | 'admin'
   status: OrderStatus
+  no_show_by: 'donor' | 'recipient' | null
+  auto_completed: boolean // picked up, never confirmed: completed by the system after 24 h
   qty_requested: number
   qty_accepted: number | null
   unit_price: number
@@ -291,10 +295,18 @@ export type Order = {
   resolution_note: string | null
   created_at: string
 }
+export type OrderEvent = {
+  at: string
+  actor_kind: 'donor' | 'recipient' | 'admin' | 'system'
+  from_status: OrderStatus | null
+  to_status: OrderStatus
+  data: Record<string, unknown>
+}
 export type OrderDetail = Order & {
-  donor_contact: Contact | null // null until the donor accepts
+  donor_contact: Contact | null // only while the order is live
   recipient_contact: Contact | null
   receipt_photo_url: string | null
+  events: OrderEvent[] // oldest first
 }
 export type TransportIn = {
   mode: DeliveryMode
@@ -312,12 +324,23 @@ export type Message = {
 export const NOTIFICATION_TYPES = [
   'order_requested',
   'order_accepted',
-  'transport_proposed',
+  'order_declined',
   'order_cancelled',
+  'transport_proposed',
+  'transport_agreed',
+  'order_ready',
+  'order_picked_up',
+  'order_completed',
+  'order_disputed',
+  'order_resolved',
+  'order_expired',
+  'order_no_show',
+  'order_message',
   'deadline_soon',
   'need_match',
   'need_fulfilled',
   'verification',
+  'invoice_ready',
 ] as const
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number]
 // Named so it doesn't shadow the browser's Notification API.
@@ -331,15 +354,21 @@ export type AppNotification = {
   created_at: string
 }
 
+export type InvoiceStatus = 'open' | 'issued' | 'paid' | 'void'
 export type Invoice = {
+  id: number | null // null while the month is still open
   org_id: string
   org_name_bn: string
   month: string // YYYY-MM
   orders: number
   food_value: number // taka
   fee_amount: number // taka
-  paid: boolean
+  status: InvoiceStatus
+  issued_at: string | null
   paid_at: string | null
+  paid_ref: string | null
+  voided_reason: string | null
+  overdue: boolean // issued over 15 days ago, unpaid
 }
 export type Impact = {
   orders: number
@@ -351,6 +380,9 @@ export type Impact = {
   co2e_kg: number // estimate
   orgs: number
 }
+export type ImpactMonth = { month: string; orders: number; meals: number; kg: number; co2e_kg: number }
+export type MyImpact = Impact & { by_month: ImpactMonth[] }
+export type NotificationPrefs = { muted: NotificationType[]; email_fallback: boolean }
 export type Metrics = {
   days: number
   listings_posted: number
@@ -561,6 +593,8 @@ export const api = {
     post<OrderDetail>(`/orders/${id}/transport/accept`, { version }),
   markReady: (id: string) => post<OrderDetail>(`/orders/${id}/ready`),
   markPickedUp: (id: string) => post<OrderDetail>(`/orders/${id}/picked-up`),
+  setNoShow: (id: string, party: 'donor' | 'recipient') =>
+    post<OrderDetail>(`/orders/${id}/no-show`, { party }),
   async receive(
     id: string,
     body: { qty_received: number; condition: Condition },
@@ -570,6 +604,7 @@ export const api = {
     if (photo) {
       const up = await post<{ key: string; upload_url: string }>(`/orders/${id}/photo`, {
         content_type: photo.type,
+        size: photo.size,
       })
       await putToR2(up.upload_url, photo)
       key = up.key
@@ -624,18 +659,27 @@ export const api = {
   adminInvoices: (month: string) => request<Invoice[]>(`/admin/invoices?month=${month}`),
   adminInvoiceCsv: (org: string, month: string) =>
     request<Blob>(`/admin/invoices/${org}/${month}/csv`),
-  markInvoicePaid: (org: string, month: string) =>
-    post<Invoice>(`/admin/invoices/${org}/${month}/paid`),
+  markInvoicePaid: (id: number, paid_ref: string) =>
+    post<Invoice>(`/admin/invoices/${id}/paid`, { paid_ref }),
+  markInvoiceUnpaid: (id: number, reason: string) =>
+    post<Invoice>(`/admin/invoices/${id}/unpaid`, { reason }),
+  voidInvoice: (id: number, reason: string) =>
+    post<Invoice>(`/admin/invoices/${id}/void`, { reason }),
   impact: () => request<Impact>('/impact'),
-  myImpact: () => request<Impact>('/impact/me'),
+  myImpact: () => request<MyImpact>('/impact/me'),
   metrics: (days: number) => request<Metrics>(`/admin/metrics?days=${days}`),
 
-  notifications: (lang: string) =>
-    request<AppNotification[]>(`/notifications?lang=${lang === 'en' ? 'en' : 'bn'}`),
-  markNotificationsRead: () => post<void>('/notifications/read'),
+  notifications: (lang: string, cursor?: string | null) =>
+    request<Page<AppNotification>>(
+      `/notifications?lang=${lang === 'en' ? 'en' : 'bn'}` +
+        (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''),
+    ),
+  unreadCount: () => request<{ count: number }>('/notifications/unread-count'),
+  markNotificationRead: (id: number) => post<void>(`/notifications/${id}/read`),
+  markNotificationsRead: () => post<void>('/notifications/read-all'),
   pushConfig: () => request<{ vapid_public_key: string }>('/notifications/push-config'),
   subscribePush: (sub: PushSubscriptionJSON) => post<void>('/notifications/subscriptions', sub),
-  notificationPrefs: () => request<{ muted: NotificationType[] }>('/notifications/prefs'),
-  setNotificationPrefs: (muted: NotificationType[]) =>
-    post<{ muted: NotificationType[] }>('/notifications/prefs', { muted }, 'PUT'),
+  notificationPrefs: () => request<NotificationPrefs>('/notifications/prefs'),
+  setNotificationPrefs: (prefs: NotificationPrefs) =>
+    post<NotificationPrefs>('/notifications/prefs', prefs, 'PUT'),
 }

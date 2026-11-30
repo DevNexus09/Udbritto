@@ -13,7 +13,7 @@ from app.models import Listing, Need, Order, Org
 from app.services.matching import NeedSpec, Offer
 
 # Orders that no longer count towards their need.
-DROPPED = ("declined", "cancelled")
+DROPPED = ("declined", "cancelled", "expired", "no_show")  # food that never reached the need
 
 
 async def covered(db: AsyncSession, need_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Decimal]:

@@ -27,6 +27,18 @@ GitHub variables: `WEB_SENTRY_DSN` (web errors, optional), `BACKUP_ENABLED=true`
 
 **Cloud Scheduler:** `POST https://api.udbritto.com/api/internal/jobs/deadline-reminders` every 10 minutes, header `X-Job-Secret: <JOBS_SECRET>`. It sends 30-minute deadline reminders, purges assistant chats and notifications older than 30 days, and idempotency keys older than 24 hours. A second job, `POST …/api/internal/jobs/orphan-photos` once a day (same header), deletes listing photos uploaded over 24 hours ago that no listing uses. Staging gets the same jobs pointed at its own API.
 
+Phase 3 jobs (same header, all idempotent):
+
+| Job | Schedule | What it does |
+|---|---|---|
+| `order-lifecycle` | every 10 min | `requested` past the listing deadline → `expired` (portions released); accepted orders not picked up by deadline + 60 min → `no_show`; `picked_up` with no receipt after 24 h → `completed` and billed |
+| `notify-drain` | every 1 min | retries failed push/email deliveries (1, 5, 15 min backoff, 4 tries) |
+| `monthly-invoices` | `0 3 1 * *`, time zone Asia/Dhaka | issues last month's invoice to each restaurant with a fee > 0 and notifies + emails it |
+
+`GET /api/internal/jobs/health` returns 503 while any job's last good run is older than twice its interval, including right after a fresh deploy: run `monthly-invoices` once by hand (safe; it only issues months not yet issued) so its 31-day clock starts.
+
+**Invoices:** an invoice is `issued` by the job, overdue 15 days after issue. Admin → Invoices marks it paid (with the bKash/receipt reference), unpaid (with a reason) or void (only from issued); each is audited. Fees recorded after a month is invoiced go to a later month, never into the issued one.
+
 **First admin:** signup never creates admins. With `DATABASE_URL` pointing at the target database (Neon direct URL), run from `apps/api`:
 
 ```bash

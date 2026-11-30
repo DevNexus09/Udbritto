@@ -14,6 +14,7 @@ from app.deps import admin_user
 from app.models import (
     AuditLog,
     FeeEntry,
+    Invoice,
     Listing,
     Order,
     Org,
@@ -26,13 +27,14 @@ from app.qty import check_qty
 from app.routers.fees import Month, invoice_csv, invoice_totals
 from app.routers.orders import Donor, Recipient, _get, base_out, detail
 from app.schemas.auth import AdminFlagIn
-from app.schemas.fees import InvoiceOut, MetricsOut, NoShowOrg
+from app.schemas.fees import InvoiceOut, InvoiceReasonIn, MetricsOut, NoShowOrg, PaidIn
 from app.schemas.listings import SafetyRuleIn, TransportRateIn
 from app.schemas.orders import OrderDetailOut, OrderOut, OrderStatus, ResolveIn
 from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
-from app.services.effects import after_commit
 from app.services.fees import record_fee
-from app.services.notify import notify
+from app.services.needs import sync_need
+from app.services.notify import enqueue, send_queued
+from app.services.orders import release, transition
 from app.services.safety_rules import DEFAULT_HOURS
 from app.services.storage import presign_doc_view
 from app.services.transport import DEFAULT_RATES
@@ -124,17 +126,43 @@ async def review_org(
 
     before = org.verification_status
     org.verification_status, org.review_note, org.reviewed_at = to, body.note, datetime.now(UTC)
+    detail: dict[str, Any] = {"from": before, "to": to, "note": body.note}
+    if to == "suspended":
+        detail["cancelled"] = await _cancel_requested(db, org, admin)
     db.add(
         AuditLog(
-            actor_id=admin.id,
-            action=f"org.{body.action}",
-            entity_id=str(org.id),
-            detail={"from": before, "to": to, "note": body.note},
+            actor_id=admin.id, action=f"org.{body.action}", entity_id=str(org.id), detail=detail
         )
     )
+    await enqueue(db, [org.id], "verification", {"status": to})
     await db.commit()
-    await after_commit(notify(db, [org.id], "verification", {"status": to}))
+    await send_queued(db)
     return OrgOut.model_validate(org)
+
+
+async def _cancel_requested(db: AsyncSession, org: Org, admin: User) -> list[str]:
+    """Suspension cascade (PLAN O4): the org's not-yet-accepted orders, on either side, are
+    cancelled and their portions released. Live orders stay: the counterparty can still cancel
+    or receive them, and the order-lifecycle job closes whatever nobody moves."""
+    orders = (
+        await db.scalars(
+            select(Order)
+            .join(Listing, Listing.id == Order.listing_id)
+            .where(
+                Order.status == "requested",
+                (Order.recipient_org_id == org.id) | (Listing.org_id == org.id),
+            )
+            .order_by(Order.id)
+            .with_for_update(of=Order)
+        )
+    ).all()
+    for o in orders:
+        await release(db, o)
+        o.cancel_reason = "org_suspended"
+        o.cancelled_by = org.id
+        await transition(db, o, "cancelled", "admin", admin.id, {"reason": "org_suspended"})
+        await sync_need(db, o.need_id)
+    return [str(o.id) for o in orders]
 
 
 @router.patch("/safety-rules/{storage}")
@@ -224,8 +252,9 @@ async def resolve_dispute(
     check_qty(order.unit_snapshot, billable, allow_zero=True)
     if billable > received:
         raise HTTPException(422, "billable_above_received")  # only what arrived is billable
-    order.status = "resolved"
     order.resolution_note = body.note
+    data = {"billable_qty": str(billable)}
+    await transition(db, order, "resolved", "admin", admin.id, data)
     await record_fee(db, order, await _get(db, Listing, order.listing_id), billable)
     db.add(
         AuditLog(
@@ -240,6 +269,7 @@ async def resolve_dispute(
         )
     )
     await db.commit()
+    await send_queued(db)
     return await detail(db, order, "admin")
 
 
@@ -256,34 +286,78 @@ async def org_invoice_csv(
     return await invoice_csv(db, org_id, month)
 
 
-@router.post("/invoices/{org_id}/{month}/paid")
-async def mark_paid(
-    org_id: uuid.UUID,
-    month: Month,
-    admin: User = Depends(admin_user),
-    db: AsyncSession = Depends(get_session),
+# action -> (statuses it may start from, resulting status)
+INVOICE_ACTIONS = {
+    "paid": ({"issued"}, "paid"),
+    "unpaid": ({"paid"}, "issued"),
+    "void": ({"issued"}, "void"),
+}
+
+
+async def _invoice_action(
+    db: AsyncSession, invoice_id: int, action: str, admin: User, detail: dict[str, Any]
 ) -> InvoiceOut:
-    """Record that the restaurant paid this month's invoice (bKash/cash, off-platform)."""
-    where = (FeeEntry.org_id == org_id, FeeEntry.invoice_month == month)
-    rows = await db.execute(
-        update(FeeEntry)
-        .where(*where, FeeEntry.paid_at.is_(None))
-        .values(paid_at=datetime.now(UTC))
-        .returning(FeeEntry.fee_amount)
-    )
-    amounts = list(rows.scalars())
-    if not amounts:
+    inv = await db.get(Invoice, invoice_id, with_for_update=True)
+    if inv is None:
         raise HTTPException(404, "not_found")
+    allowed_from, to = INVOICE_ACTIONS[action]
+    if inv.status not in allowed_from:
+        raise HTTPException(409, "invalid_transition")
+    now = datetime.now(UTC) if to == "paid" else None
+    before, inv.status = inv.status, to
+    if action == "void":
+        inv.voided_reason = detail["reason"]
+    else:  # paid / unpaid: the ledger rows follow, so the CSV shows the same state
+        inv.paid_at, inv.paid_by = now, admin.id if now else None
+        inv.paid_ref = detail.get("paid_ref")
+        await db.execute(
+            update(FeeEntry)
+            .where(FeeEntry.org_id == inv.org_id, FeeEntry.invoice_month == inv.month)
+            .values(paid_at=now)
+        )
     db.add(
         AuditLog(
             actor_id=admin.id,
-            action="invoice.paid",
-            entity_id=str(org_id),
-            detail={"month": month, "rows": len(amounts), "fee": sum(amounts)},
+            action=f"invoice.{action}",
+            entity_id=str(inv.id),
+            detail={"org_id": str(inv.org_id), "month": inv.month, "from": before, **detail},
         )
     )
     await db.commit()
+    where = (FeeEntry.org_id == inv.org_id, FeeEntry.invoice_month == inv.month)
     return (await invoice_totals(db, *where))[0]
+
+
+@router.post("/invoices/{invoice_id}/paid")
+async def mark_paid(
+    invoice_id: int,
+    body: PaidIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> InvoiceOut:
+    """Record that the restaurant paid (bKash/cash, off-platform)."""
+    return await _invoice_action(db, invoice_id, "paid", admin, {"paid_ref": body.paid_ref})
+
+
+@router.post("/invoices/{invoice_id}/unpaid")
+async def mark_unpaid(
+    invoice_id: int,
+    body: InvoiceReasonIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> InvoiceOut:
+    """Undo a payment recorded by mistake."""
+    return await _invoice_action(db, invoice_id, "unpaid", admin, {"reason": body.reason})
+
+
+@router.post("/invoices/{invoice_id}/void")
+async def void_invoice(
+    invoice_id: int,
+    body: InvoiceReasonIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> InvoiceOut:
+    return await _invoice_action(db, invoice_id, "void", admin, {"reason": body.reason})
 
 
 AI_FIELDS = ("kind", "title_bn", "quantity", "unit", "price_per_unit", "storage", "deadline")
@@ -335,12 +409,17 @@ async def metrics(
 
     accepted = (
         await db.execute(
-            select(Order.status, Listing.deadline, Order.recipient_org_id)
+            select(Order.status, Order.no_show_by, Listing.deadline, Order.recipient_org_id)
             .join(Listing, Listing.id == Order.listing_id)
             .where(Order.accepted_at >= since)
         )
     ).all()
-    no_show_orgs = Counter(r for s, dl, r in accepted if s in WAITING and dl < now)
+    # Recipient no-shows: closed by the job, or still waiting past the deadline (job not run yet).
+    no_show_orgs = Counter(
+        r
+        for s, by, dl, r in accepted
+        if (s == "no_show" and by == "recipient") or (s in WAITING and dl < now)
+    )
     repeat = [o for o, n in no_show_orgs.items() if n >= 2]
     rows = await db.execute(select(Org.id, Org.name_bn).where(Org.id.in_(repeat)))
     names = {org_id: name for org_id, name in rows.all()}

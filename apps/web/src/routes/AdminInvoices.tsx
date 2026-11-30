@@ -23,10 +23,15 @@ export function AdminInvoices() {
   }, [month])
   useEffect(load, [load])
 
-  async function paid(inv: Invoice) {
+  // shortcut: window.prompt for the payment ref / reason; fine for a one-admin console.
+  async function act(id: number, action: 'paid' | 'unpaid' | 'void') {
+    const text = window.prompt(t(action === 'paid' ? 'invoice.askRef' : 'invoice.askReason'))
+    if (!text?.trim()) return
     setBusy(true)
     try {
-      await api.markInvoicePaid(inv.org_id, inv.month)
+      if (action === 'paid') await api.markInvoicePaid(id, text.trim())
+      else if (action === 'unpaid') await api.markInvoiceUnpaid(id, text.trim())
+      else await api.voidInvoice(id, text.trim())
       load()
     } catch (e) {
       fail(e)
@@ -81,14 +86,34 @@ export function AdminInvoices() {
               >
                 {t('invoice.csv')}
               </button>
-              {!inv.paid && (
+              {inv.id !== null && inv.status === 'issued' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="rounded-xl bg-green-700 px-4 py-3 font-semibold text-white disabled:opacity-60"
+                    onClick={() => void act(inv.id!, 'paid')}
+                  >
+                    {t('invoice.markPaid')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={outlineBtn}
+                    onClick={() => void act(inv.id!, 'void')}
+                  >
+                    {t('invoice.void')}
+                  </button>
+                </>
+              )}
+              {inv.id !== null && inv.status === 'paid' && (
                 <button
                   type="button"
                   disabled={busy}
-                  className="rounded-xl bg-green-700 px-4 py-3 font-semibold text-white disabled:opacity-60"
-                  onClick={() => void paid(inv)}
+                  className={outlineBtn}
+                  onClick={() => void act(inv.id!, 'unpaid')}
                 >
-                  {t('invoice.markPaid')}
+                  {t('invoice.markUnpaid')}
                 </button>
               )}
             </div>

@@ -2,22 +2,29 @@
 
 import asyncio
 import hmac
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
+import sentry_sdk
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
 from app.idempotency import KEEP_HOURS
 from app.models import AssistantMessage, IdempotencyKey, JobRun, Listing, Notification, Order
-from app.services.effects import after_commit
-from app.services.notify import notify
+from app.services.fees import issue_invoices, record_fee
+from app.services.needs import sync_need
+from app.services.notify import deliver, enqueue, send_queued
+from app.services.orders import release, transition
 from app.services.storage import delete_objects, list_objects
+
+log = logging.getLogger(__name__)
 
 
 def _secret(x_job_secret: str = Header("")) -> None:
@@ -34,11 +41,20 @@ router = APIRouter(
 health_router = APIRouter(prefix="/internal/jobs", tags=["jobs"], include_in_schema=False)
 
 # Every scheduled job and how often Cloud Scheduler runs it (keep in sync with docs/RUNBOOK.md).
-INTERVALS = {"deadline-reminders": timedelta(minutes=10), "orphan-photos": timedelta(days=1)}
+INTERVALS = {
+    "deadline-reminders": timedelta(minutes=10),
+    "orphan-photos": timedelta(days=1),
+    "order-lifecycle": timedelta(minutes=10),
+    "notify-drain": timedelta(minutes=1),
+    "monthly-invoices": timedelta(days=31),
+}
 
-# Orders still waiting for pickup.
-OPEN = ("requested", "accepted", "transport_agreed", "ready_for_pickup")
+# Accepted orders still waiting for pickup.
+WAITING = ("accepted", "transport_agreed", "ready_for_pickup")
 KEEP = timedelta(days=30)
+PURGE_BATCH = 5000
+NO_SHOW_AFTER = timedelta(minutes=60)  # past the listing deadline
+AUTO_COMPLETE_AFTER = timedelta(hours=24)  # after pickup, without a receipt
 
 
 async def _run(
@@ -91,39 +107,138 @@ async def deadline_reminders(db: AsyncSession = Depends(get_session)) -> dict[st
 
 
 async def _deadline_reminders(db: AsyncSession) -> dict[str, Any]:
-    """Every 10 min: remind both sides 30 min before the listing deadline, then purge old rows."""
+    """Every 10 min: remind both sides of accepted orders 30 min before the listing deadline,
+    then purge old rows. Each order is marked reminded in the same savepoint as its
+    notification, so one failure neither blocks nor silently swallows the others."""
     now = datetime.now(UTC)
-    # Claimed in one UPDATE, so overlapping runs never remind the same order twice.
-    rows = (
-        await db.execute(
-            update(Order)
-            .where(
-                Order.listing_id == Listing.id,
-                Order.status.in_(OPEN),
-                Order.reminded_at.is_(None),
-                Listing.deadline > now,
-                Listing.deadline <= now + timedelta(minutes=30),
+    due = (
+        (
+            await db.execute(
+                select(Order.id)
+                .join(Listing, Listing.id == Order.listing_id)
+                .where(
+                    Order.status.in_(WAITING),
+                    Order.reminded_at.is_(None),
+                    Listing.deadline > now,
+                    Listing.deadline <= now + timedelta(minutes=30),
+                )
             )
-            .values(reminded_at=now)
-            .returning(Order.id, Order.recipient_org_id, Listing.org_id, Listing.title_bn)
         )
-    ).all()
-    await db.execute(delete(AssistantMessage).where(AssistantMessage.created_at < now - KEEP))
-    await db.execute(delete(Notification).where(Notification.created_at < now - KEEP))
+        .scalars()
+        .all()
+    )
+    reminded = 0
+    for order_id in due:
+        try:
+            async with db.begin_nested():
+                row = (
+                    await db.execute(
+                        select(Order, Listing.org_id)
+                        .join(Listing, Listing.id == Order.listing_id)
+                        .where(Order.id == order_id, Order.reminded_at.is_(None))
+                        .with_for_update(of=Order, skip_locked=True)  # overlapping runs skip it
+                    )
+                ).first()
+                if row is None:
+                    continue
+                order, donor_id = row
+                order.reminded_at = now
+                payload = {"title": order.title_snapshot, "order_id": str(order.id)}
+                await enqueue(db, [order.recipient_org_id, donor_id], "deadline_soon", payload)
+            reminded += 1
+        except Exception as e:  # noqa: BLE001 — this order is retried on the next run
+            log.exception("reminder failed")
+            sentry_sdk.capture_exception(e)
+    await db.commit()
+    await send_queued(db)
+    await _purge(db, AssistantMessage, AssistantMessage.created_at < now - KEEP)
+    await _purge(db, Notification, Notification.created_at < now - KEEP)
     await db.execute(
         delete(IdempotencyKey).where(IdempotencyKey.created_at < now - timedelta(hours=KEEP_HOURS))
     )
     await db.commit()
-    for order_id, recipient_id, donor_id, title in rows:
-        await after_commit(
-            notify(
-                db,
-                [recipient_id, donor_id],
-                "deadline_soon",
-                {"title": title, "order_id": str(order_id)},
+    return {"reminded": reminded}
+
+
+async def _purge(db: AsyncSession, model: Any, where: Any) -> None:
+    """Delete in batches, so a big backlog never holds one long lock."""
+    while True:
+        ids = select(model.id).where(where).limit(PURGE_BATCH).scalar_subquery()
+        n = (await db.execute(delete(model).where(model.id.in_(ids)))).rowcount  # type: ignore[attr-defined]
+        await db.commit()
+        if n < PURGE_BATCH:
+            return
+
+
+@router.post("/order-lifecycle")
+async def order_lifecycle(db: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    return await _run(db, "order-lifecycle", lambda: _order_lifecycle(db, datetime.now(UTC)))
+
+
+async def _order_lifecycle(db: AsyncSession, now: datetime) -> dict[str, Any]:
+    """Every 10 min (PLAN R4), so no order stays open past deadline + 25 h:
+    requested past the deadline → expired (portions released);
+    accepted… past deadline + 60 min → no_show (blamed on the recipient; the donor can override);
+    picked_up 24 h without a receipt → completed as received in full, and billed."""
+    rules = {
+        "expired": (Order.status == "requested", Listing.deadline <= now),
+        "no_show": (Order.status.in_(WAITING), Listing.deadline <= now - NO_SHOW_AFTER),
+        "completed": (
+            Order.status == "picked_up",
+            Order.picked_up_at <= now - AUTO_COMPLETE_AFTER,
+        ),
+    }
+    out = {}
+    for to, where in rules.items():
+        # shortcut: 500 orders per rule per run; the next run takes the rest.
+        rows = (
+            await db.execute(
+                select(Order, Listing)
+                .join(Listing, Listing.id == Order.listing_id)
+                .where(*where)
+                .order_by(Order.id)
+                .limit(500)
+                .with_for_update(of=Order, skip_locked=True)
             )
-        )
-    return {"reminded": len(rows)}
+        ).all()
+        for order, listing in rows:
+            data: dict[str, Any] = {}
+            if to == "expired":
+                await release(db, order)
+            elif to == "no_show":
+                order.no_show_by = data["by"] = "recipient"
+            else:
+                order.qty_received = qty = order.qty_accepted or Decimal(0)  # set on accept
+                order.condition = "ok"
+                order.received_at = now
+                order.auto_completed = data["auto"] = True
+                await record_fee(db, order, listing, qty)
+            await transition(db, order, to, "system", None, data)
+            await sync_need(db, order.need_id)
+        await db.commit()
+        await send_queued(db)
+        out[to] = len(rows)
+    return out
+
+
+@router.post("/notify-drain")
+async def notify_drain(db: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    return await _run(db, "notify-drain", lambda: _drain(db))
+
+
+async def _drain(db: AsyncSession) -> dict[str, Any]:
+    """Every minute: retry push/email deliveries that failed or weren't tried yet."""
+    return {"sent": await deliver(db)}
+
+
+@router.post("/monthly-invoices")
+async def monthly_invoices(db: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    return await _run(db, "monthly-invoices", lambda: _monthly_invoices(db))
+
+
+async def _monthly_invoices(db: AsyncSession) -> dict[str, Any]:
+    """1st of the month, 03:00 Dhaka: issue last month's invoices. Idempotent."""
+    return {"issued": await issue_invoices(db, datetime.now(UTC))}
 
 
 @router.post("/orphan-photos")

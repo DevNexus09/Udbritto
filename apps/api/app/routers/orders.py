@@ -1,25 +1,29 @@
-"""Order lifecycle (PLAN §1). Every transition is checked here against the caller's side.
+"""Order lifecycle (PLAN §1). Every transition is checked here against the caller's side and
+applied by app/services/orders.transition (event log + notification).
 
 requested → accepted → transport_agreed → ready_for_pickup → picked_up → completed | disputed
      ↘ declined     ↘ cancelled (either side, with a reason, any time before pickup)
+The order-lifecycle job adds: requested → expired, accepted… → no_show, picked_up → completed.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, get_args
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import or_, select, update
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user, is_admin, trading_org
 from app.idempotency import idempotency_key, remember, replay
-from app.models import Listing, Need, Order, OrderMessage, Org, User
+from app.models import Listing, Need, Notification, Order, OrderEvent, OrderMessage, Org, User
 from app.qty import check_qty, to_step
+from app.schemas.listings import MAX_PHOTO_BYTES, PhotoContentType
 from app.schemas.orders import (
     AcceptIn,
     Contact,
@@ -27,7 +31,9 @@ from app.schemas.orders import (
     GroupOrderIn,
     MessageIn,
     MessageOut,
+    NoShowIn,
     OrderDetailOut,
+    OrderEventOut,
     OrderIn,
     OrderOut,
     Party,
@@ -40,11 +46,11 @@ from app.schemas.orders import (
     TransportIn,
 )
 from app.services.auth import AuthError, normalize_phone
-from app.services.effects import after_commit
 from app.services.fees import record_fee
 from app.services.needs import sync_need
-from app.services.notify import notify
-from app.services.storage import presign_doc_upload, presign_doc_view
+from app.services.notify import enqueue, send_queued
+from app.services.orders import LIVE, release, tell, transition
+from app.services.storage import confirm, presign_doc_upload, presign_doc_view
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -94,12 +100,16 @@ async def detail(db: AsyncSession, order: Order, side: Side) -> OrderDetailOut:
     listing = await _get(db, Listing, order.listing_id)
     donor = await _get(db, Org, listing.org_id)
     recipient = await _get(db, Org, order.recipient_org_id)
-    reveal = side == "admin" or order.accepted_at is not None
+    reveal = side == "admin" or order.status in LIVE  # closed orders hide phones and pins
+    events = await db.scalars(
+        select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.id)
+    )
     return OrderDetailOut(
         **base_out(order, listing, donor, recipient, side),
         donor_contact=_contact(donor) if reveal else None,
         recipient_contact=_contact(recipient) if reveal else None,
         receipt_photo_url=presign_doc_view(order.receipt_photo) if order.receipt_photo else None,
+        events=[OrderEventOut.model_validate(e) for e in events.all()],
     )
 
 
@@ -132,18 +142,6 @@ async def _view(db: AsyncSession, order_id: uuid.UUID, user: User) -> tuple[Orde
     return order, side
 
 
-async def _tell(db: AsyncSession, order: Order, type_: str, sender: Org) -> None:
-    """Notify the other party of a committed change made by `sender`. Never raises."""
-
-    async def go() -> None:
-        listing = await _get(db, Listing, order.listing_id)
-        to = listing.org_id if sender.id == order.recipient_org_id else order.recipient_org_id
-        payload = {"org": sender.name_bn, "title": order.title_snapshot, "order_id": str(order.id)}
-        await notify(db, [to], type_, payload)
-
-    await after_commit(go())
-
-
 def _require(order: Order, side: Side, allowed_sides: set[str], statuses: set[str]) -> None:
     if side not in allowed_sides:
         raise HTTPException(403, "wrong_side")
@@ -152,20 +150,9 @@ def _require(order: Order, side: Side, allowed_sides: set[str], statuses: set[st
 
 
 async def _fulfilled(db: AsyncSession, need: Need | None) -> None:
-    """Tell a need's org it's now covered. Call after commit."""
+    """Tell a need's org it's now covered (`need` as returned by sync_need). Before commit."""
     if need is not None:
-        payload = {"what": need.what}
-        await after_commit(notify(db, [need.org_id], "need_fulfilled", payload))
-
-
-async def _release(db: AsyncSession, order: Order) -> None:
-    """Give the claimed portions back to the listing."""
-    qty = order.qty_accepted if order.qty_accepted is not None else order.qty_requested
-    await db.execute(
-        update(Listing)
-        .where(Listing.id == order.listing_id)
-        .values(qty_remaining=Listing.qty_remaining + qty)
-    )
+        await enqueue(db, [need.org_id], "need_fulfilled", {"what": need.what})
 
 
 async def _claim(
@@ -208,6 +195,7 @@ async def _claim(
     if claimed is None:
         raise HTTPException(409, "not_enough_left")
     order = Order(
+        id=uuid.uuid4(),
         listing_id=listing.id,
         recipient_org_id=org.id,
         group_id=group_id,
@@ -219,6 +207,7 @@ async def _claim(
         unit_snapshot=listing.unit,
     )
     db.add(order)
+    await transition(db, order, "requested", "recipient", user.id)
     return order
 
 
@@ -238,7 +227,7 @@ async def request_order(
     out = await detail(db, order, "recipient")
     remember(db, user.id, key, 201, out)
     await db.commit()
-    await _tell(db, order, "order_requested", org)
+    await send_queued(db)
     return out
 
 
@@ -270,8 +259,7 @@ async def request_group(
         out.append(await detail(db, o, "recipient"))
     remember(db, user.id, key, 201, out)
     await db.commit()
-    for o in orders:
-        await _tell(db, o, "order_requested", org)
+    await send_queued(db)
     return out
 
 
@@ -312,6 +300,7 @@ async def accept(
     order_id: uuid.UUID,
     body: AcceptIn,
     org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
@@ -330,11 +319,10 @@ async def accept(
         )
     order.qty_accepted = body.qty
     order.accepted_at = _now()
-    order.status = "accepted"
-    need = await sync_need(db, order.need_id)
+    await transition(db, order, "accepted", side, user.id, {"qty": str(body.qty)})
+    await _fulfilled(db, await sync_need(db, order.need_id))
     await db.commit()
-    await _tell(db, order, "order_accepted", org)
-    await _fulfilled(db, need)
+    await send_queued(db)
     return await detail(db, order, side)
 
 
@@ -343,14 +331,17 @@ async def decline(
     order_id: uuid.UUID,
     body: DeclineIn,
     org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"donor"}, {"requested"})
-    await _release(db, order)
-    order.status = "declined"
+    await release(db, order)
     order.cancel_reason = body.reason
+    await transition(db, order, "declined", side, user.id, {"reason": body.reason})
+    await sync_need(db, order.need_id)
     await db.commit()
+    await send_queued(db)
     return await detail(db, order, side)
 
 
@@ -359,18 +350,20 @@ async def cancel(
     order_id: uuid.UUID,
     body: ReasonIn,
     org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     # A donor turns down a fresh request with decline, not cancel.
     sides = {"recipient"} if order.status == "requested" else {"donor", "recipient"}
     _require(order, side, sides, CANCELLABLE)
-    await _release(db, order)
-    order.status = "cancelled"
+    await release(db, order)
     order.cancel_reason = body.reason
     order.cancelled_by = org.id
+    await transition(db, order, "cancelled", side, user.id, {"reason": body.reason})
     await sync_need(db, order.need_id)
     await db.commit()
+    await send_queued(db)
     return await detail(db, order, side)
 
 
@@ -395,8 +388,9 @@ async def propose_transport(
     order.transport_proposed_by = org.id
     order.transport_proposed_at = _now()
     order.transport_version += 1
+    await tell(db, order, "transport_proposed", side)
     await db.commit()
-    await _tell(db, order, "transport_proposed", org)
+    await send_queued(db)
     return await detail(db, order, side)
 
 
@@ -405,6 +399,7 @@ async def accept_transport(
     order_id: uuid.UUID,
     body: TransportAcceptIn,
     org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
@@ -416,31 +411,41 @@ async def accept_transport(
     if body.version != order.transport_version:  # a counter-offer landed after the user looked
         raise HTTPException(409, "proposal_changed")
     order.transport_agreed_at = _now()
-    order.status = "transport_agreed"
+    data = {"mode": order.transport_mode, "cost": order.transport_cost}
+    await transition(db, order, "transport_agreed", side, user.id, data)
     await db.commit()
+    await send_queued(db)
     return await detail(db, order, side)
 
 
 @router.post("/{order_id}/ready")
 async def ready(
-    order_id: uuid.UUID, org: Org = Depends(trading_org), db: AsyncSession = Depends(get_session)
+    order_id: uuid.UUID,
+    org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"donor"}, {"transport_agreed"})
-    order.status = "ready_for_pickup"
+    await transition(db, order, "ready_for_pickup", side, user.id)
     await db.commit()
+    await send_queued(db)
     return await detail(db, order, side)
 
 
 @router.post("/{order_id}/picked-up")
 async def picked_up(
-    order_id: uuid.UUID, org: Org = Depends(trading_org), db: AsyncSession = Depends(get_session)
+    order_id: uuid.UUID,
+    org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"donor", "recipient"}, {"ready_for_pickup"})
-    order.status = "picked_up"
     order.picked_up_at = _now()
+    await transition(db, order, "picked_up", side, user.id)
     await db.commit()
+    await send_queued(db)
     return await detail(db, order, side)
 
 
@@ -455,7 +460,7 @@ async def receipt_photo_upload(
     _require(order, side, {"recipient"}, {"picked_up"})
     ext = "webp" if body.content_type == "image/webp" else "jpg"
     key = f"orders/{order.id}/{uuid.uuid4()}.{ext}"
-    return PhotoUploadOut(key=key, upload_url=presign_doc_upload(key, body.content_type))
+    return PhotoUploadOut(key=key, upload_url=presign_doc_upload(key, body.content_type, body.size))
 
 
 @router.post("/{order_id}/receive")
@@ -463,6 +468,7 @@ async def receive(
     order_id: uuid.UUID,
     body: ReceiveIn,
     org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
@@ -472,15 +478,60 @@ async def receive(
         raise HTTPException(422, "qty_above_accepted")
     if body.photo and (not body.photo.startswith(f"orders/{order.id}/") or ".." in body.photo):
         raise HTTPException(422, "invalid_photo")
+    if body.photo:  # it must really be uploaded, small, and an image
+        types = set(get_args(PhotoContentType))
+        await confirm(get_settings().r2_docs_bucket, body.photo, MAX_PHOTO_BYTES, types)
     order.qty_received = body.qty_received
     order.condition = body.condition
     order.receipt_photo = body.photo
     order.received_at = _now()
     short = body.qty_received < to_step(order.unit_snapshot, SHORTFALL * order.qty_accepted)
-    order.status = "disputed" if short or body.condition == "unsafe" else "completed"
-    if order.status == "completed":  # disputed sales are billed when the admin resolves them
+    to = "disputed" if short or body.condition == "unsafe" else "completed"
+    data = {"qty_received": str(body.qty_received), "condition": body.condition}
+    await transition(db, order, to, side, user.id, data)
+    if to == "completed":  # disputed sales are billed when the admin resolves them
         await record_fee(db, order, await _get(db, Listing, order.listing_id), body.qty_received)
     await db.commit()
+    await send_queued(db)
+    return await detail(db, order, side)
+
+
+NO_SHOW_OVERRIDE = timedelta(hours=24)
+
+
+@router.post("/{order_id}/no-show")
+async def set_no_show(
+    order_id: uuid.UUID,
+    body: NoShowIn,
+    org: Org = Depends(trading_org),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+) -> OrderDetailOut:
+    """The job blames the recipient for a missed pickup; within 24 h the donor can record that
+    the failure was theirs instead (it counts against the donor in no-show metrics)."""
+    order, side = await _load(db, order_id, org.id)
+    _require(order, side, {"donor"}, {"no_show"})
+    since = await db.scalar(
+        select(OrderEvent.at)
+        .where(OrderEvent.order_id == order.id, OrderEvent.to_status == "no_show")
+        .order_by(OrderEvent.id)
+        .limit(1)
+    )
+    if since is None or _now() - since > NO_SHOW_OVERRIDE:
+        raise HTTPException(409, "too_late")
+    if body.party != order.no_show_by:
+        db.add(
+            OrderEvent(
+                order_id=order.id,
+                actor_kind=side,
+                actor_user_id=user.id,
+                from_status="no_show",
+                to_status="no_show",
+                data={"by": body.party},
+            )
+        )
+        order.no_show_by = body.party
+        await db.commit()
     return await detail(db, order, side)
 
 
@@ -521,6 +572,24 @@ async def post_message(
     order, side = await _load(db, order_id, org.id)
     msg = OrderMessage(order_id=order.id, org_id=org.id, user_id=user.id, body=body.body)
     db.add(msg)
+    # At most one order_message alert per order per 5 min to the other side.
+    recent = await db.scalar(
+        select(
+            exists().where(
+                Notification.type == "order_message",
+                Notification.payload["order_id"].astext == str(order.id),
+                Notification.created_at > _now() - MESSAGE_ALERT_EVERY,
+                Notification.user_id == User.id,
+                User.org_id != org.id,
+            )
+        )
+    )
+    if not recent:
+        await tell(db, order, "order_message", side)
     await db.commit()
+    await send_queued(db)
     await db.refresh(msg)
     return MessageOut(id=msg.id, side=side, body=msg.body, created_at=msg.created_at)
+
+
+MESSAGE_ALERT_EVERY = timedelta(minutes=5)

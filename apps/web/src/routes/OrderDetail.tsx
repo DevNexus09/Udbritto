@@ -16,7 +16,7 @@ import {
 import { useAuth } from '../auth'
 import { digits, fmtTime } from '../i18n'
 import { compressPhoto } from '../photo'
-import { errorBox, input, primaryBtn } from '../ui'
+import { errorBox, input, outlineBtn, primaryBtn } from '../ui'
 
 const POLL_MS = 15_000 // shortcut: polling, no websockets; upgrade if chat gets busy
 const CANCELLABLE = new Set(['requested', 'accepted', 'transport_agreed', 'ready_for_pickup'])
@@ -299,6 +299,20 @@ export function OrderDetail() {
     )
   }
 
+  // The job blames the recipient for a missed pickup; the donor may own it (API: within 24 h).
+  if (o.side === 'donor' && o.status === 'no_show' && o.no_show_by === 'recipient')
+    sections.push(
+      <button
+        key="noshow"
+        type="button"
+        disabled={busy}
+        className={outlineBtn}
+        onClick={() => void act(() => api.setNoShow(o.id, 'donor'))}
+      >
+        {t('order.noShowOurs')}
+      </button>,
+    )
+
   if (o.side === 'donor' && o.status === 'transport_agreed')
     sections.push(
       <button
@@ -484,6 +498,8 @@ export function OrderDetail() {
                 {t('order.photo')}
               </a>
             )}
+            {o.no_show_by && <p>{t(`order.noShowBy_${o.no_show_by}`)}</p>}
+            {o.auto_completed && <p>{t('order.autoCompleted')}</p>}
             {o.cancel_reason && <p>{t('order.reasonShown', { reason: o.cancel_reason })}</p>}
             {o.resolution_note && <p>{t('order.resolutionShown', { note: o.resolution_note })}</p>}
           </div>
@@ -500,6 +516,22 @@ export function OrderDetail() {
           )}
 
           {sections}
+
+          {o.events.length > 0 && (
+            <details className={box}>
+              <summary className="cursor-pointer font-semibold">{t('order.timeline')}</summary>
+              <ol className="mt-3 space-y-2 border-l-2 border-gray-200 pl-4 text-sm">
+                {o.events.map((e, i) => (
+                  <li key={i}>
+                    <p className="font-medium text-gray-900">{t(`orderStatus.${e.to_status}`)}</p>
+                    <p className="text-gray-500">
+                      {t(`order.actor_${e.actor_kind}`)} · {fmtTime(e.at)}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
         </div>
         {o.side !== 'admin' && (
           <aside className="lg:sticky lg:top-24">

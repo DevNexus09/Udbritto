@@ -1,11 +1,11 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.listings import PhotoContentType, Unit
+from app.schemas.listings import MAX_PHOTO_BYTES, PhotoContentType, Unit
 from app.services.safety_rules import Kind
 
 OrderStatus = Literal[
@@ -19,11 +19,14 @@ OrderStatus = Literal[
     "cancelled",
     "disputed",
     "resolved",
+    "expired",
+    "no_show",
 ]
 Condition = Literal["ok", "concerns", "unsafe"]
 DeliveryMode = Literal["self", "rider", "restaurant_delivery"]
 Party = Literal["donor", "recipient"]
 Side = Literal["donor", "recipient", "admin"]
+Actor = Literal["donor", "recipient", "admin", "system"]
 
 
 # Quantities here are checked against the listing's unit in the router (check_qty).
@@ -80,6 +83,11 @@ class MessageIn(BaseModel):
 
 class PhotoUploadIn(BaseModel):
     content_type: PhotoContentType
+    size: int = Field(gt=0, le=MAX_PHOTO_BYTES)  # signed into the PUT, checked on receive
+
+
+class NoShowIn(BaseModel):
+    party: Party  # who failed the pickup
 
 
 class Contact(BaseModel):
@@ -104,6 +112,8 @@ class OrderOut(BaseModel):
     group_id: uuid.UUID | None
     side: Side  # the caller's role in this order
     status: OrderStatus
+    no_show_by: Party | None
+    auto_completed: bool  # picked up but never confirmed; the job completed it
     need_id: uuid.UUID | None
     qty_requested: float
     qty_accepted: float | None
@@ -126,11 +136,20 @@ class OrderOut(BaseModel):
     created_at: datetime
 
 
+class OrderEventOut(BaseModel, from_attributes=True):
+    at: datetime
+    actor_kind: Actor
+    from_status: OrderStatus | None
+    to_status: OrderStatus
+    data: dict[str, Any]
+
+
 class OrderDetailOut(OrderOut):
-    # Exact address and phones: only once the donor has accepted (PLAN §1 address privacy).
+    # Exact address and phones: only while the order is live (PLAN R5 contact privacy).
     donor_contact: Contact | None
     recipient_contact: Contact | None
     receipt_photo_url: str | None
+    events: list[OrderEventOut]  # oldest first
 
 
 class MessageOut(BaseModel):

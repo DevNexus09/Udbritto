@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.main import app
 from app.models import Base
+from app.routers.fees import _impact_cache
 
 # NullPool: no connections cached across pytest's event loops.
 engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
@@ -42,6 +43,7 @@ async def _clean() -> None:
     async with engine.begin() as conn:
         tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    _impact_cache.clear()  # per-process cache of GET /impact
 
 
 @pytest.fixture

@@ -89,7 +89,8 @@
     "ai_quota": "Today's AI drafts are used up. Fill in the form by hand.",
     "need_not_open": "This need is no longer open",
     "need_not_reopenable": "Only a closed need whose time window is still ahead can be reopened",
-    "quantity_below_covered": "Orders already cover more than this quantity"
+    "quantity_below_covered": "Orders already cover more than this quantity",
+    "too_late": "That time limit has passed"
   },
   "nav": {
     "back": "← Back",
@@ -300,7 +301,9 @@
     "declined": "Declined",
     "cancelled": "Cancelled",
     "disputed": "Disputed",
-    "resolved": "Resolved"
+    "resolved": "Resolved",
+    "expired": "Expired",
+    "no_show": "Not picked up"
   },
   "delivery": {
     "self": "We collect it ourselves",
@@ -354,7 +357,16 @@
     "recipient": "Recipient",
     "contactHidden": "The exact address and phone number are shared once the restaurant accepts.",
     "billableQty": "Billable quantity ({{unit}})",
-    "billableHelp": "Leave empty to bill what arrived. Enter 0 if the food was unsafe."
+    "billableHelp": "Leave empty to bill what arrived. Enter 0 if the food was unsafe.",
+    "noShowOurs": "The failure was ours",
+    "noShowBy_donor": "The donor could not hand it over in time",
+    "noShowBy_recipient": "The recipient did not come in time",
+    "autoCompleted": "Completed automatically: receipt not confirmed within 24 h",
+    "timeline": "Order history",
+    "actor_donor": "Donor",
+    "actor_recipient": "Recipient",
+    "actor_admin": "Admin",
+    "actor_system": "Automatic"
   },
   "match": {
     "show": "Show matching offers",
@@ -406,8 +418,20 @@
       "transport_proposed": "Transport proposals",
       "deadline_soon": "30 minutes before the deadline",
       "need_match": "Offers matching your need",
-      "verification": "Verification result"
-    }
+      "verification": "Verification result",
+      "order_declined": "Request declined",
+      "transport_agreed": "Transport agreed",
+      "order_ready": "Ready for pickup",
+      "order_picked_up": "Picked up",
+      "order_completed": "Order completed",
+      "order_disputed": "Problem reported",
+      "order_resolved": "Dispute resolved",
+      "order_expired": "Request expired",
+      "order_no_show": "Not picked up",
+      "order_message": "New message",
+      "invoice_ready": "Monthly invoice"
+    },
+    "emailFallback": "Email me urgent updates when push is off"
   },
   "offline": "You are offline. Changes will fail until the connection is back.",
   "invoice": {
@@ -423,7 +447,19 @@
     "paidAt": "Paid on",
     "csv": "Download CSV",
     "markPaid": "Mark as paid",
-    "month": "Month"
+    "month": "Month",
+    "overdue": "Overdue",
+    "status_open": "This month",
+    "status_issued": "Unpaid",
+    "status_paid": "Paid",
+    "status_void": "Void",
+    "issuedAt": "Issued",
+    "paidRef": "Payment ref",
+    "voidedReason": "Void reason",
+    "void": "Void",
+    "markUnpaid": "Mark unpaid",
+    "askRef": "Payment reference (e.g. bKash transaction ID)",
+    "askReason": "Reason"
   },
   "impact": {
     "title": "Impact",
@@ -437,7 +473,8 @@
     "partners": "Partner organizations",
     "recipients": "Organizations served",
     "estimate": "estimate",
-    "method": "Counts only food that arrived. Money saved and CO₂e are rough estimates (a typical meal price and food-waste factor), not exact figures."
+    "method": "Counts only food that arrived. Money saved and CO₂e are rough estimates (a typical meal price and food-waste factor), not exact figures.",
+    "byMonth": "By month"
   },
   "metrics": {
     "title": "Pilot metrics",

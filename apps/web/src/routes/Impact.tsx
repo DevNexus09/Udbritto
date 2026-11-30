@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { api, ApiError, type Impact as ImpactData } from '../api/client'
+import { api, ApiError, type Impact as ImpactData, type MyImpact } from '../api/client'
 import { useAuth } from '../auth'
 import { Stat } from '../components/Stat'
-import { num, taka } from '../i18n'
+import { monthName, num, taka } from '../i18n'
 import { errorBox } from '../ui'
 
 function Numbers({ d, partners }: { d: ImpactData; partners: string }) {
@@ -22,9 +22,9 @@ function Numbers({ d, partners }: { d: ImpactData; partners: string }) {
 }
 
 export function Impact() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { user } = useAuth()
-  const [mine, setMine] = useState<ImpactData | null>(null)
+  const [mine, setMine] = useState<MyImpact | null>(null)
   const [all, setAll] = useState<ImpactData | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -52,6 +52,31 @@ export function Impact() {
         <section className="space-y-3">
           <h3 className="font-semibold">{t('impact.mine')}</h3>
           <Numbers d={mine} partners={t('impact.partners')} />
+          {mine.by_month.length > 0 && (
+            <table className="w-full text-sm">
+              <caption className="sr-only">{t('impact.byMonth')}</caption>
+              <thead className="text-left text-gray-600">
+                <tr>
+                  <th scope="col" className="py-1 font-medium">{t('invoice.month')}</th>
+                  <th scope="col" className="py-1 font-medium">{t('impact.orders')}</th>
+                  <th scope="col" className="py-1 font-medium">{t('impact.meals')}</th>
+                  <th scope="col" className="py-1 font-medium">{t('impact.kg')}</th>
+                  <th scope="col" className="py-1 font-medium">{t('impact.co2e')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...mine.by_month].reverse().map((m) => (
+                  <tr key={m.month} className="border-t border-gray-100">
+                    <td className="py-1">{monthName(m.month, i18n.language)}</td>
+                    <td className="py-1">{num(m.orders)}</td>
+                    <td className="py-1">{num(m.meals)}</td>
+                    <td className="py-1">{num(m.kg)}</td>
+                    <td className="py-1">{num(m.co2e_kg)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
       )}
       {all && (

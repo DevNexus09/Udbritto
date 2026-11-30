@@ -40,6 +40,11 @@ TEMPLATES: dict[str, dict[Lang, tuple[str, str]]] = {
             "If you didn't ask for this, ignore this email.",
         ),
     },
+    # params: title, body, link — a bell notification for a user without push (services/notify)
+    "notification": {
+        "bn": ("উদ্বৃত্ত: {title}", "{body}\n\n{link}"),
+        "en": ("Udbritto: {title}", "{body}\n\n{link}"),
+    },
 }
 
 

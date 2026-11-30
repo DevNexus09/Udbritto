@@ -1,10 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, saveFile, type Invoice } from '../api/client'
+import { api, ApiError, saveFile, type Invoice, type InvoiceStatus } from '../api/client'
 import { useAuth } from '../auth'
 import { fmtTime, monthName, num, taka } from '../i18n'
 import { errorBox, outlineBtn } from '../ui'
+
+const STATUS_CLS: Record<InvoiceStatus, string> = {
+  open: 'bg-gray-100 text-gray-800',
+  issued: 'bg-amber-50 text-amber-900',
+  paid: 'bg-green-50 text-green-900',
+  void: 'bg-gray-100 text-gray-500 line-through',
+}
 
 export function InvoiceRow({
   inv,
@@ -20,10 +27,15 @@ export function InvoiceRow({
     <li className="space-y-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex items-baseline justify-between gap-2">
         <p className="font-semibold">{title ?? monthName(inv.month, i18n.language)}</p>
-        <span
-          className={`rounded-full px-3 py-1 text-sm ${inv.paid ? 'bg-green-50 text-green-900' : 'bg-amber-50 text-amber-900'}`}
-        >
-          {inv.paid ? t('invoice.paid') : t('invoice.unpaid')}
+        <span className="flex gap-1">
+          {inv.overdue && (
+            <span className="rounded-full bg-red-50 px-3 py-1 text-sm font-medium text-red-800">
+              {t('invoice.overdue')}
+            </span>
+          )}
+          <span className={`rounded-full px-3 py-1 text-sm ${STATUS_CLS[inv.status]}`}>
+            {t(`invoice.status_${inv.status}`)}
+          </span>
         </span>
       </div>
       <dl className="grid grid-cols-2 gap-1 text-sm">
@@ -33,10 +45,28 @@ export function InvoiceRow({
         <dd>{taka(inv.food_value)}</dd>
         <dt className="text-gray-600">{t('invoice.fee')}</dt>
         <dd className="font-semibold">{taka(inv.fee_amount)}</dd>
+        {inv.issued_at && (
+          <>
+            <dt className="text-gray-600">{t('invoice.issuedAt')}</dt>
+            <dd>{fmtTime(inv.issued_at)}</dd>
+          </>
+        )}
         {inv.paid_at && (
           <>
             <dt className="text-gray-600">{t('invoice.paidAt')}</dt>
             <dd>{fmtTime(inv.paid_at)}</dd>
+          </>
+        )}
+        {inv.paid_ref && (
+          <>
+            <dt className="text-gray-600">{t('invoice.paidRef')}</dt>
+            <dd>{inv.paid_ref}</dd>
+          </>
+        )}
+        {inv.voided_reason && (
+          <>
+            <dt className="text-gray-600">{t('invoice.voidedReason')}</dt>
+            <dd>{inv.voided_reason}</dd>
           </>
         )}
       </dl>

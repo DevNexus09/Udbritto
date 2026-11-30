@@ -2,6 +2,7 @@ import asyncio
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,8 +42,13 @@ async def remaining(db: AsyncSession, lid: str) -> Decimal:
 
 
 async def test_full_flow_ends_in_dispute(
-    client: AsyncClient, orgs: dict[str, H], db: AsyncSession
+    client: AsyncClient, orgs: dict[str, H], db: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    async def fake_confirm(bucket: str, key: str, max_bytes: int, types: set[str]) -> None:
+        if key.endswith("never-uploaded.jpg"):
+            raise HTTPException(400, "upload_invalid")
+
+    monkeypatch.setattr("app.routers.orders.confirm", fake_confirm)
     rest, ngo, admin = orgs["rest"], orgs["ngo"], orgs["admin"]
     lid = await post_listing(client, rest)  # 40 portions
 
@@ -82,13 +88,16 @@ async def test_full_flow_ends_in_dispute(
     assert r.json()["detail"] == "invalid_transition"  # too late to cancel after pickup
 
     r = await client.post(
-        f"/api/orders/{oid}/photo", json={"content_type": "image/jpeg"}, headers=ngo
+        f"/api/orders/{oid}/photo", json={"content_type": "image/jpeg", "size": 90_000}, headers=ngo
     )
     key = r.json()["key"]
     assert key.startswith(f"orders/{oid}/")
     bad = {"qty_received": 17, "condition": "ok", "photo": "orders/other/x.jpg"}
     r = await client.post(f"/api/orders/{oid}/receive", json=bad, headers=ngo)
     assert r.json()["detail"] == "invalid_photo"
+    missing = {**bad, "photo": f"orders/{oid}/never-uploaded.jpg"}
+    r = await client.post(f"/api/orders/{oid}/receive", json=missing, headers=ngo)
+    assert (r.status_code, r.json()["detail"]) == (400, "upload_invalid")
     got = {"qty_received": 17, "condition": "ok", "photo": key}  # 17 < 90% of 20
     r = await client.post(f"/api/orders/{oid}/receive", json=got, headers=ngo)
     assert r.json()["status"] == "disputed"
@@ -103,6 +112,19 @@ async def test_full_flow_ends_in_dispute(
         f"/api/admin/orders/{oid}/resolve", json={"note": "১৭ প্লেটের দাম"}, headers=admin
     )
     assert r.json()["status"] == "resolved"
+
+    o = (await client.get(f"/api/orders/{oid}", headers=ngo)).json()
+    assert (o["donor_contact"], o["recipient_contact"]) == (None, None)  # closed: no phones/pins
+    assert [(e["actor_kind"], e["from_status"], e["to_status"]) for e in o["events"]] == [
+        ("recipient", None, "requested"),
+        ("donor", "requested", "accepted"),
+        ("donor", "accepted", "transport_agreed"),
+        ("donor", "transport_agreed", "ready_for_pickup"),
+        ("recipient", "ready_for_pickup", "picked_up"),
+        ("recipient", "picked_up", "disputed"),
+        ("admin", "disputed", "resolved"),
+    ]
+    assert o["events"][1]["data"] == {"qty": "20"}
 
 
 async def test_concurrent_claims_never_oversell(

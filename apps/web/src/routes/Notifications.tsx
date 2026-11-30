@@ -1,45 +1,63 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
 import {
   api,
   ApiError,
   NOTIFICATION_TYPES,
-  type AppNotification,
+  type NotificationPrefs,
   type NotificationType,
 } from '../api/client'
 import { useAuth } from '../auth'
+import { UNREAD_CHANGED } from '../components/Bell'
+import { usePaged } from '../paged'
 import { fmtTime } from '../i18n'
 import { enablePush, pushState, type PushState } from '../push'
-import { errorBox, primaryBtn } from '../ui'
+import { errorBox, outlineBtn, primaryBtn } from '../ui'
 
 export function Notifications() {
   const { t, i18n } = useTranslation()
   const { user } = useAuth()
-  const [items, setItems] = useState<AppNotification[] | null>(null)
-  const [muted, setMuted] = useState<NotificationType[] | null>(null)
+  const lang = i18n.language
+  const load = useCallback((cursor?: string | null) => api.notifications(lang, cursor), [lang])
+  const { items, error: loadError, reload, more, hasMore } = usePaged(load)
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null)
   const [push, setPush] = useState<PushState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
 
   useEffect(() => {
     if (!user) return
-    api.notifications(i18n.language).then((ns) => {
-      setItems(ns)
-      if (ns.some((n) => !n.read_at)) void api.markNotificationsRead().catch(() => {})
-    }, fail)
-    api.notificationPrefs().then((p) => setMuted(p.muted), fail)
+    void reload()
+    api.notificationPrefs().then(setPrefs, fail)
     void pushState().then(setPush)
-  }, [user, i18n.language])
+  }, [user, reload])
+
+  // Opening the list marks what's shown as read; the bell's badge follows at once.
+  const unreadShown = items?.filter((n) => !n.read_at).map((n) => n.id) ?? []
+  const unreadKey = unreadShown.join(',')
+  useEffect(() => {
+    if (!unreadKey) return
+    void Promise.all(unreadKey.split(',').map((id) => api.markNotificationRead(Number(id))))
+      .catch(() => {})
+      .then(() => window.dispatchEvent(new Event(UNREAD_CHANGED)))
+  }, [unreadKey])
 
   if (!user) return <Navigate to="/login" replace />
 
-  const toggle = (type: NotificationType) => {
-    if (!muted) return
-    const next = muted.includes(type) ? muted.filter((m) => m !== type) : [...muted, type]
-    setMuted(next) // optimistic; the server's answer wins
-    api.setNotificationPrefs(next).then((p) => setMuted(p.muted), fail)
+  const save = (next: NotificationPrefs) => {
+    setPrefs(next) // optimistic; the server's answer wins
+    api.setNotificationPrefs(next).then(setPrefs, fail)
   }
+  const toggle = (type: NotificationType) => {
+    if (!prefs) return
+    const { muted } = prefs
+    save({
+      ...prefs,
+      muted: muted.includes(type) ? muted.filter((m) => m !== type) : [...muted, type],
+    })
+  }
+  const shownError = error ?? loadError
 
   return (
     <div className="space-y-5">
@@ -50,9 +68,9 @@ export function Notifications() {
         {t('nav.back')}
       </Link>
       <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('notif.title')}</h2>
-      {error && (
+      {shownError && (
         <p role="alert" className={errorBox}>
-          {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
+          {t(`errors.${shownError}`, { defaultValue: t('errors.unknown') })}
         </p>
       )}
 
@@ -67,7 +85,7 @@ export function Notifications() {
       )}
       {push && push !== 'off' && <p className="text-sm text-gray-600">{t(`notif.push_${push}`)}</p>}
 
-      {items === null && !error && <p className="text-gray-500">{t('loading')}</p>}
+      {items === null && !shownError && <p className="text-gray-500">{t('loading')}</p>}
       {items?.length === 0 && <p className="text-gray-600">{t('notif.empty')}</p>}
       <ul className="space-y-2">
         {items?.map((n) => (
@@ -83,8 +101,13 @@ export function Notifications() {
           </li>
         ))}
       </ul>
+      {hasMore && (
+        <button type="button" onClick={() => void more()} className={outlineBtn}>
+          {t('showMore')}
+        </button>
+      )}
 
-      {muted && (
+      {prefs && (
         <fieldset className="space-y-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <legend className="px-1 font-semibold">{t('notif.prefs')}</legend>
           <p className="text-sm text-gray-600">{t('notif.prefsHelp')}</p>
@@ -93,12 +116,21 @@ export function Notifications() {
               <input
                 type="checkbox"
                 className="size-5 accent-green-700"
-                checked={!muted.includes(type)}
+                checked={!prefs.muted.includes(type)}
                 onChange={() => toggle(type)}
               />
               {t(`notif.type.${type}`)}
             </label>
           ))}
+          <label className="flex min-h-11 items-center gap-3 border-t border-gray-100 pt-2">
+            <input
+              type="checkbox"
+              className="size-5 accent-green-700"
+              checked={prefs.email_fallback}
+              onChange={() => save({ ...prefs, email_fallback: !prefs.email_fallback })}
+            />
+            {t('notif.emailFallback')}
+          </label>
         </fieldset>
       )}
     </div>

@@ -28,7 +28,8 @@ from app.schemas.listings import (
 )
 from app.services.effects import after_commit
 from app.services.needs import sync_need
-from app.services.notify import alert_needs, notify
+from app.services.notify import alert_needs, notify, send_queued
+from app.services.orders import transition
 from app.services.safety_rules import (
     BASE,
     STORAGE_FOR_KIND,
@@ -267,9 +268,9 @@ async def withdraw_listing(
         ).all()
     )
     for o in orders:  # the listing is withdrawn, so its qty_remaining needn't get them back
-        o.status = "cancelled"
         o.cancel_reason = body.reason or "listing_withdrawn"
         o.cancelled_by = org.id
+        await transition(db, o, "cancelled", "donor", user.id, {"reason": o.cancel_reason})
     listing.status = "withdrawn"
     for need_id in {o.need_id for o in orders}:
         await sync_need(db, need_id)
@@ -280,9 +281,7 @@ async def withdraw_listing(
         )
     )
     await db.commit()
-    for o in orders:
-        payload = {"org": org.name_bn, "title": o.title_snapshot, "order_id": str(o.id)}
-        await after_commit(notify(db, [o.recipient_org_id], "order_cancelled", payload))
+    await send_queued(db)
     return _out(listing, datetime.now(UTC))
 
 

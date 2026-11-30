@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import get_args
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
@@ -44,7 +45,12 @@ class SubscriptionIn(BaseModel):
 
 
 class PrefsIO(BaseModel):
-    muted: list[NotificationType] = Field(max_length=10)
+    muted: list[NotificationType] = Field(max_length=len(get_args(NotificationType)))
+    email_fallback: bool = True  # email critical events when this user has no push
+
+
+class CountOut(BaseModel):
+    count: int
 
 
 class PushConfigOut(BaseModel):

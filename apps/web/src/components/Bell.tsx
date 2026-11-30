@@ -7,9 +7,12 @@ import { useAuth } from '../auth'
 import { digits } from '../i18n'
 import { enablePush, syncPush } from '../push'
 
-// shortcut: polls every 60 s (and on navigation); push covers the urgent cases.
+// Fired by the notifications page after marking items read, so the badge updates at once.
+export const UNREAD_CHANGED = 'unread-changed'
+
+// shortcut: polls the count every 60 s while visible (and on navigation); push covers urgency.
 export function Bell() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { user } = useAuth()
   const { pathname } = useLocation()
   const [unread, setUnread] = useState(0)
@@ -31,15 +34,23 @@ export function Bell() {
 
   useEffect(() => {
     if (!user) return
-    const load = () =>
-      api.notifications(i18n.language).then(
-        (ns) => setUnread(ns.filter((n) => !n.read_at).length),
+    const load = () => {
+      if (document.visibilityState !== 'visible') return // no polling in a background tab
+      api.unreadCount().then(
+        (r) => setUnread(r.count),
         () => {},
       )
+    }
     load()
     const id = setInterval(load, 60_000)
-    return () => clearInterval(id)
-  }, [user, pathname, i18n.language])
+    document.addEventListener('visibilitychange', load)
+    window.addEventListener(UNREAD_CHANGED, load) // the list page just marked items read
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', load)
+      window.removeEventListener(UNREAD_CHANGED, load)
+    }
+  }, [user, pathname])
 
   if (!user) return null
   return (

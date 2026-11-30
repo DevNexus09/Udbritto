@@ -10,8 +10,9 @@ log = logging.getLogger("udbritto.effects")
 
 
 async def after_commit(effect: Awaitable[object]) -> None:
-    # shortcut: a DB error here leaves the session needing rollback, so later effects in the same
-    # request fail (logged) too; the notify outbox (PLAN N3) removes DB work from this path.
+    # A DB error here leaves the session needing rollback, so later effects in the same request
+    # fail (logged) too. Notifications are safe: their outbox rows were committed with the change,
+    # and the notify-drain job delivers whatever this path didn't.
     try:
         await effect
     except Exception as e:  # noqa: BLE001 — by design: nothing here may fail the request
