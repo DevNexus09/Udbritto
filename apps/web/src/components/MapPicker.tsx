@@ -76,7 +76,11 @@ export function MapPicker({
   return (
     <div className="space-y-2">
       <div ref={box} className="h-64 w-full overflow-hidden rounded-xl border border-gray-300" />
-      <button type="button" onClick={locate} className="text-green-800 underline">
+      <button
+        type="button"
+        onClick={locate}
+        className="font-medium text-green-700 hover:text-green-900 hover:underline"
+      >
         {t('org.useMyLocation')}
       </button>
     </div>

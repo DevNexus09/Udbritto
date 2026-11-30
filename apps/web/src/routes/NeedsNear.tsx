@@ -22,10 +22,13 @@ export function NeedsNear() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/" className="text-green-800">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('need.near')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('need.near')}</h2>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
@@ -33,14 +36,16 @@ export function NeedsNear() {
       )}
       {!needs && !error && <p className="text-gray-500">{t('loading')}</p>}
       {needs?.length === 0 && <p className="text-gray-600">{t('need.noneNear')}</p>}
-      {needs?.map((n) => (
-        <NeedCard key={n.id} need={n}>
-          <p className="text-sm text-gray-600">
-            {n.org_name_bn}
-            {n.zone && ` · ${n.zone}`} · {t('browse.km', { km: digits(String(n.distance_km)) })}
-          </p>
-        </NeedCard>
-      ))}
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        {needs?.map((n) => (
+          <NeedCard key={n.id} need={n}>
+            <p className="text-sm text-gray-600">
+              {n.org_name_bn}
+              {n.zone && ` · ${n.zone}`} · {t('browse.km', { km: digits(String(n.distance_km)) })}
+            </p>
+          </NeedCard>
+        ))}
+      </div>
     </div>
   )
 }

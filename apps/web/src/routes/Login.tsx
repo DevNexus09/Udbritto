@@ -44,7 +44,7 @@ export function Login() {
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" noValidate>
-      <h2 className="text-xl font-semibold">{t('login.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('login.title')}</h2>
 
       {step === 'phone' ? (
         <label className="block space-y-2">
@@ -78,7 +78,10 @@ export function Login() {
       )}
 
       {error && (
-        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
+        <p
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800"
+        >
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
         </p>
       )}
@@ -94,7 +97,7 @@ export function Login() {
       {step === 'code' && (
         <button
           type="button"
-          className="w-full py-2 text-green-800 underline"
+          className="w-full py-2 font-medium text-green-700 hover:underline"
           onClick={() => {
             setStep('phone')
             setCode('')
@@ -106,11 +109,17 @@ export function Login() {
       )}
       <p className="text-sm text-gray-600">
         {t('legal.agree')}{' '}
-        <Link to="/terms" className="text-green-800 underline">
+        <Link
+          to="/terms"
+          className="font-medium text-green-700 hover:text-green-900 hover:underline"
+        >
           {t('legal.terms')}
         </Link>
         {' · '}
-        <Link to="/privacy" className="text-green-800 underline">
+        <Link
+          to="/privacy"
+          className="font-medium text-green-700 hover:text-green-900 hover:underline"
+        >
           {t('legal.privacy')}
         </Link>
       </p>

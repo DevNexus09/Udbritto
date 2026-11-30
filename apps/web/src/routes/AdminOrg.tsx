@@ -47,7 +47,10 @@ export function AdminOrg() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/admin" className="text-green-800 underline">
+      <Link
+        to="/admin"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
       {error && (
@@ -57,7 +60,7 @@ export function AdminOrg() {
       )}
       {org && data && (
         <>
-          <h2 className="text-xl font-semibold">{org.name_bn}</h2>
+          <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{org.name_bn}</h2>
           {org.name_en && <p className="text-gray-600">{org.name_en}</p>}
           <dl className="space-y-1 text-sm">
             <div>
@@ -90,7 +93,7 @@ export function AdminOrg() {
             )}
           </dl>
           <a
-            className="text-green-800 underline"
+            className="font-medium text-green-700 hover:text-green-900 hover:underline"
             target="_blank"
             rel="noreferrer"
             href={`https://www.openstreetmap.org/?mlat=${org.lat}&mlon=${org.lng}#map=18/${org.lat}/${org.lng}`}
@@ -104,7 +107,7 @@ export function AdminOrg() {
             {data.docs.map((d) => (
               <li key={d.id}>
                 <a
-                  className="text-green-800 underline"
+                  className="font-medium text-green-700 hover:text-green-900 hover:underline"
                   href={d.url}
                   target="_blank"
                   rel="noreferrer"

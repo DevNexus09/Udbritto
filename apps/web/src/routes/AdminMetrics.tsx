@@ -24,10 +24,13 @@ export function AdminMetrics() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/admin" className="text-green-800 underline">
+      <Link
+        to="/admin"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('metrics.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('metrics.title')}</h2>
       <div role="tablist" className="flex gap-2">
         {PERIODS.map((d) => (
           <button
@@ -38,7 +41,7 @@ export function AdminMetrics() {
               setDays(d)
               setM(null)
             }}
-            className={`rounded-full px-4 py-2 ${d === days ? 'bg-green-700 text-white' : 'border border-gray-300'}`}
+            className={`rounded-full px-4 py-2 ${d === days ? 'bg-green-700 text-white shadow-sm' : 'border border-gray-300 bg-white text-gray-700 hover:border-green-700'}`}
           >
             {t('metrics.days', { n: digits(String(d)) })}
           </button>
@@ -52,7 +55,7 @@ export function AdminMetrics() {
       {!m && !error && <p className="text-gray-500">{t('loading')}</p>}
       {m && (
         <>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label={t('metrics.posted')} value={num(m.listings_posted)} />
             <Stat
               label={t('metrics.claimRate')}

@@ -17,7 +17,7 @@ export function InvoiceRow({
 }) {
   const { t, i18n } = useTranslation()
   return (
-    <li className="space-y-2 rounded-xl border border-gray-200 p-4">
+    <li className="space-y-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex items-baseline justify-between gap-2">
         <p className="font-semibold">{title ?? monthName(inv.month, i18n.language)}</p>
         <span
@@ -59,10 +59,13 @@ export function Invoices() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/" className="text-green-800 underline">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('invoice.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('invoice.title')}</h2>
       <p className="text-sm text-gray-600">{t('invoice.help')}</p>
       {error && (
         <p role="alert" className={errorBox}>

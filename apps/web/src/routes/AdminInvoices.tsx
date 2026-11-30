@@ -38,10 +38,15 @@ export function AdminInvoices() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/admin" className="text-green-800 underline">
+      <Link
+        to="/admin"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('invoice.adminTitle')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
+        {t('invoice.adminTitle')}
+      </h2>
       <label className="block space-y-1">
         <span>{t('invoice.month')}</span>
         <input

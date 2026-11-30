@@ -5,7 +5,9 @@ import { api, ApiError, type Me } from '../api/client'
 import { useAuth } from '../auth'
 import { DocUpload } from '../components/DocUpload'
 import { digits } from '../i18n'
-import { errorBox, primaryBtn } from '../ui'
+import { Icon } from '../components/Icon'
+import { navItems } from '../layout'
+import { card, errorBox, primaryBtn } from '../ui'
 
 const STATUS_STYLE = {
   pending: 'bg-amber-50 text-amber-900',
@@ -14,12 +16,9 @@ const STATUS_STYLE = {
   suspended: 'bg-red-50 text-red-900',
 } as const
 
-const secondaryLink =
-  'block rounded-xl border border-green-700 py-3 text-center text-lg text-green-800'
-
 export function Home() {
   const { t } = useTranslation()
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -33,10 +32,20 @@ export function Home() {
   if (!user) return <Navigate to="/login" replace />
 
   const org = me?.org
+  const { main, admin } = navItems(me, t)
+  const actions = [...main.filter((n) => n.to !== '/' && n.to !== '/notifications'), ...admin]
   return (
-    <div className="space-y-5">
-      <p className="text-xl font-semibold text-green-800">{t('home.loggedIn')}</p>
-      <p className="text-gray-700">{t('home.phone', { phone: digits(user.phone) })}</p>
+    <div className="space-y-6">
+      <section className="rounded-2xl bg-gradient-to-br from-green-700 to-emerald-600 p-6 text-white shadow-sm lg:p-8">
+        <p className="text-sm text-green-100">{t('nav.welcome')}</p>
+        <p className="mt-1 text-2xl font-semibold lg:text-3xl">
+          {org?.name_bn ?? t('home.loggedIn')}
+        </p>
+        <p className="mt-1 text-green-100">
+          {org ? `${t(`orgType.${org.type}`)} · ` : ''}
+          {t('home.phone', { phone: digits(user.phone) })}
+        </p>
+      </section>
 
       {error && (
         <p role="alert" className={errorBox}>
@@ -46,26 +55,26 @@ export function Home() {
       {!me && !error && <p className="text-gray-500">{t('loading')}</p>}
 
       {me && !org && (
-        <div className="space-y-3 rounded-xl border border-gray-200 p-4">
-          <p>{t('org.none')}</p>
-          <Link to="/onboarding" className={`${primaryBtn} block text-center`}>
+        <div className={`${card} space-y-4`}>
+          <p className="text-lg">{t('org.none')}</p>
+          <Link
+            to="/onboarding"
+            className={`${primaryBtn} block text-center sm:inline-block sm:w-auto`}
+          >
             {t('org.register')}
           </Link>
         </div>
       )}
 
-      {org && (
-        <section className="space-y-3">
-          <h2 className="text-lg font-semibold">{org.name_bn}</h2>
-          <p className="text-sm text-gray-600">{t(`orgType.${org.type}`)}</p>
+      {org && org.verification_status !== 'approved' && (
+        <section className={`${card} space-y-3`}>
           <div className={`rounded-xl px-4 py-3 ${STATUS_STYLE[org.verification_status]}`}>
             <p className="font-semibold">{t(`orgStatus.${org.verification_status}`)}</p>
             <p className="text-sm">{t(`orgStatusHelp.${org.verification_status}`)}</p>
-            {org.review_note && org.verification_status !== 'approved' && (
+            {org.review_note && (
               <p className="mt-2 text-sm">{t('org.adminNote', { note: org.review_note })}</p>
             )}
           </div>
-
           {me.docs.length > 0 && (
             <ul className="list-inside list-disc text-sm text-gray-700">
               {me.docs.map((d) => (
@@ -73,66 +82,33 @@ export function Home() {
               ))}
             </ul>
           )}
-          {me.role === 'manager' &&
-            org.verification_status !== 'suspended' &&
-            org.verification_status !== 'approved' && <DocUpload onUploaded={load} />}
+          {me.role === 'manager' && org.verification_status !== 'suspended' && (
+            <DocUpload onUploaded={load} />
+          )}
         </section>
       )}
 
       {me && (
-        <nav className="space-y-2">
-          {org?.type === 'restaurant' && org.verification_status === 'approved' && (
-            <Link to="/listings/mine" className={`${primaryBtn} block text-center`}>
-              {t('listing.mine')}
-            </Link>
-          )}
-          <Link to="/browse" className={secondaryLink}>
-            {t('browse.title')}
-          </Link>
-          {org?.verification_status === 'approved' && (
-            <Link to="/orders" className={secondaryLink}>
-              {t('order.mine')}
-            </Link>
-          )}
-          {org?.verification_status === 'approved' && (
-            <Link to="/needs" className={secondaryLink}>
-              {t('need.title')}
-            </Link>
-          )}
-          {org?.type === 'restaurant' && org.verification_status === 'approved' && (
-            <Link to="/needs/near" className={secondaryLink}>
-              {t('need.near')}
-            </Link>
-          )}
-          {org?.type === 'restaurant' && org.verification_status === 'approved' && (
-            <Link to="/invoices" className={secondaryLink}>
-              {t('invoice.title')}
-            </Link>
-          )}
-          <Link to="/impact" className={secondaryLink}>
-            {t('impact.title')}
-          </Link>
-        </nav>
+        <section>
+          <h2 className="mb-3 text-sm font-semibold tracking-wide text-gray-500 uppercase">
+            {t('nav.quick')}
+          </h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-4">
+            {actions.map((n) => (
+              <Link
+                key={n.to}
+                to={n.to}
+                className="group flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:shadow-md hover:ring-green-600 lg:p-5"
+              >
+                <span className="grid size-11 place-items-center rounded-xl bg-green-50 text-green-700 group-hover:bg-green-700 group-hover:text-white">
+                  <Icon name={n.icon} className="size-6" />
+                </span>
+                <span className="font-semibold text-gray-900">{n.label}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
-
-      {me?.is_admin && (
-        <Link to="/admin" className="block text-green-800 underline">
-          {t('admin.title')}
-        </Link>
-      )}
-
-      <div className="flex flex-wrap items-center gap-4">
-        <button
-          type="button"
-          onClick={() => void logout()}
-          className="rounded-xl border border-gray-300 px-4 py-3"
-        >
-          {t('home.logout')}
-        </button>
-        <Link to="/account" className="py-3 text-green-800 underline">
-          {t('account.title')}
-        </Link>
-      </div>
     </div>
   )
 }

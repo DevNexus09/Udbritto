@@ -67,7 +67,7 @@ export function MatchCard({ match: m, unit }: { match: Match; unit: string }) {
         type="button"
         onClick={() => void request()}
         disabled={busy}
-        className="w-full rounded-xl bg-green-700 py-2 font-semibold text-white disabled:opacity-60"
+        className="w-full rounded-lg bg-green-700 py-2 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
       >
         {t('match.request')}
       </button>

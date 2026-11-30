@@ -31,7 +31,7 @@ export function DocUpload({ onUploaded }: { onUploaded: () => void }) {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-gray-200 p-4">
+    <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <h3 className="font-semibold">{t('docs.uploadTitle')}</h3>
       <select className={input} value={kind} onChange={(e) => setKind(e.target.value as DocKind)}>
         {DOC_KINDS.map((k) => (

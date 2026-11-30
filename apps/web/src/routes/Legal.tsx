@@ -180,10 +180,13 @@ function Page({ docs }: { docs: Record<'bn' | 'en', Doc> }) {
   const d = docs[i18n.language === 'en' ? 'en' : 'bn']
   return (
     <article className="space-y-4">
-      <Link to="/" className="text-green-800 underline">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{d.title}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{d.title}</h2>
       <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{d.draft}</p>
       {d.sections.map(([heading, items]) => (
         <section key={heading} className="space-y-2">

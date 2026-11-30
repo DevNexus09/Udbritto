@@ -69,7 +69,14 @@
     "invalid_ai_parse": "That AI draft can't be used, please paste again"
   },
   "nav": {
-    "back": "← Back"
+    "back": "← Back",
+    "home": "Dashboard",
+    "menu": "Menu",
+    "adminSection": "Administration",
+    "privacy": "Privacy",
+    "terms": "Terms",
+    "quick": "Quick actions",
+    "welcome": "Welcome back"
   },
   "org": {
     "signupTitle": "Register your organization",

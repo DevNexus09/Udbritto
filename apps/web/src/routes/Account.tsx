@@ -46,10 +46,13 @@ export function Account() {
 
   return (
     <div className="space-y-5">
-      <Link to="/" className="text-green-800 underline">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('account.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('account.title')}</h2>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
@@ -102,10 +105,16 @@ export function Account() {
       </section>
 
       <p className="space-x-4 text-sm">
-        <Link to="/privacy" className="text-green-800 underline">
+        <Link
+          to="/privacy"
+          className="font-medium text-green-700 hover:text-green-900 hover:underline"
+        >
           {t('legal.privacy')}
         </Link>
-        <Link to="/terms" className="text-green-800 underline">
+        <Link
+          to="/terms"
+          className="font-medium text-green-700 hover:text-green-900 hover:underline"
+        >
           {t('legal.terms')}
         </Link>
       </p>

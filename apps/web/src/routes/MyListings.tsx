@@ -35,7 +35,10 @@ export function MyListings() {
 
   return (
     <div className="space-y-5">
-      <Link to="/" className="text-green-800">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
       <Link to="/listings/new" className={`${primaryBtn} block text-center`}>
@@ -53,28 +56,32 @@ export function MyListings() {
         if (ls.length === 0) return null
         return (
           <section key={g} className="space-y-3">
-            <h2 className="text-lg font-semibold">{t(`listingState.${g}`)}</h2>
-            {ls.map((l) => (
-              <ListingCard key={l.id} listing={l}>
-                {g === 'active' && (
-                  <div className="flex gap-2">
-                    <Link
-                      to={`/listings/${l.id}/edit`}
-                      className="flex-1 rounded-xl border border-gray-300 py-2 text-center"
-                    >
-                      {t('listing.edit')}
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => void withdraw(l.id)}
-                      className="flex-1 rounded-xl border border-red-300 py-2 text-red-800"
-                    >
-                      {t('listing.withdraw')}
-                    </button>
-                  </div>
-                )}
-              </ListingCard>
-            ))}
+            <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase">
+              {t(`listingState.${g}`)}
+            </h2>
+            <div className="grid items-start gap-3 lg:grid-cols-2">
+              {ls.map((l) => (
+                <ListingCard key={l.id} listing={l}>
+                  {g === 'active' && (
+                    <div className="flex gap-2">
+                      <Link
+                        to={`/listings/${l.id}/edit`}
+                        className="flex-1 rounded-lg border border-gray-300 py-2 text-center font-medium hover:border-green-700 hover:text-green-800"
+                      >
+                        {t('listing.edit')}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => void withdraw(l.id)}
+                        className="flex-1 rounded-lg border border-red-300 py-2 font-medium text-red-800 hover:bg-red-50"
+                      >
+                        {t('listing.withdraw')}
+                      </button>
+                    </div>
+                  )}
+                </ListingCard>
+              ))}
+            </div>
           </section>
         )
       })}

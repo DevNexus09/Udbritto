@@ -24,12 +24,10 @@ export function Notifications() {
 
   useEffect(() => {
     if (!user) return
-    api
-      .notifications(i18n.language)
-      .then((ns) => {
-        setItems(ns)
-        if (ns.some((n) => !n.read_at)) void api.markNotificationsRead().catch(() => {})
-      }, fail)
+    api.notifications(i18n.language).then((ns) => {
+      setItems(ns)
+      if (ns.some((n) => !n.read_at)) void api.markNotificationsRead().catch(() => {})
+    }, fail)
     api.notificationPrefs().then((p) => setMuted(p.muted), fail)
     void pushState().then(setPush)
   }, [user, i18n.language])
@@ -45,10 +43,13 @@ export function Notifications() {
 
   return (
     <div className="space-y-5">
-      <Link to="/" className="text-green-800">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('notif.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('notif.title')}</h2>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
@@ -64,9 +65,7 @@ export function Notifications() {
           {t('notif.enablePush')}
         </button>
       )}
-      {push && push !== 'off' && (
-        <p className="text-sm text-gray-600">{t(`notif.push_${push}`)}</p>
-      )}
+      {push && push !== 'off' && <p className="text-sm text-gray-600">{t(`notif.push_${push}`)}</p>}
 
       {items === null && !error && <p className="text-gray-500">{t('loading')}</p>}
       {items?.length === 0 && <p className="text-gray-600">{t('notif.empty')}</p>}
@@ -75,7 +74,7 @@ export function Notifications() {
           <li key={n.id}>
             <Link
               to={n.url}
-              className={`block rounded-xl border px-4 py-3 ${n.read_at ? 'border-gray-200' : 'border-green-700 bg-green-50'}`}
+              className={`block rounded-xl border px-4 py-3 shadow-sm transition hover:shadow-md ${n.read_at ? 'border-gray-200 bg-white' : 'border-green-600 bg-green-50'}`}
             >
               <p className="font-semibold">{n.title}</p>
               <p className="text-gray-700">{n.body}</p>
@@ -86,7 +85,7 @@ export function Notifications() {
       </ul>
 
       {muted && (
-        <fieldset className="space-y-2 rounded-xl border border-gray-200 p-4">
+        <fieldset className="space-y-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <legend className="px-1 font-semibold">{t('notif.prefs')}</legend>
           <p className="text-sm text-gray-600">{t('notif.prefsHelp')}</p>
           {NOTIFICATION_TYPES.map((type) => (

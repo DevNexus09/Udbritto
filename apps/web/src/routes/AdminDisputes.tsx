@@ -24,10 +24,13 @@ export function AdminDisputes() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/admin" className="text-green-800 underline">
+      <Link
+        to="/admin"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('admin.disputes')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('admin.disputes')}</h2>
       <div role="tablist" className="flex gap-2">
         {TABS.map((s) => (
           <button
@@ -38,7 +41,7 @@ export function AdminDisputes() {
               setStatus(s)
               setOrders(null)
             }}
-            className={`rounded-full px-3 py-1 text-sm ${s === status ? 'bg-green-700 text-white' : 'border border-gray-300'}`}
+            className={`rounded-full px-3 py-1 text-sm ${s === status ? 'bg-green-700 text-white shadow-sm' : 'border border-gray-300 bg-white text-gray-700 hover:border-green-700'}`}
           >
             {t(`orderStatus.${s}`)}
           </button>

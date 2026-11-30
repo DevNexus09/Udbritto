@@ -66,7 +66,7 @@ function RequestForm({ listing: l }: { listing: BrowseListing }) {
         <button
           type="submit"
           disabled={busy}
-          className="rounded-xl bg-green-700 px-4 font-semibold text-white disabled:opacity-60"
+          className="rounded-lg bg-green-700 px-4 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
         >
           {t('order.request')}
         </button>
@@ -151,10 +151,13 @@ export function Browse() {
 
   return (
     <div className="space-y-4">
-      <Link to="/" className="text-green-800">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('browse.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('browse.title')}</h2>
 
       <details className="rounded-xl border border-gray-200 p-3">
         <summary className="cursor-pointer font-semibold">{t('browse.filters')}</summary>
@@ -271,7 +274,9 @@ export function Browse() {
       {!listings && !error && <p className="text-gray-500">{t('loading')}</p>}
       {listings && shown.length === 0 && <p className="text-gray-600">{t('browse.empty')}</p>}
 
-      {view === 'list' && shown.map(card)}
+      {view === 'list' && (
+        <div className="grid items-start gap-3 lg:grid-cols-2">{shown.map(card)}</div>
+      )}
       {view === 'map' && listings && (
         <>
           <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
@@ -279,7 +284,11 @@ export function Browse() {
           </Suspense>
           <p className="text-xs text-gray-500">{t('browse.blurNote')}</p>
           {/* One pin per restaurant: show everything it offers. */}
-          {shown.filter((l) => l.org_id === shown.find((x) => x.id === selected)?.org_id).map(card)}
+          <div className="grid items-start gap-3 lg:grid-cols-2">
+            {shown
+              .filter((l) => l.org_id === shown.find((x) => x.id === selected)?.org_id)
+              .map(card)}
+          </div>
         </>
       )}
     </div>

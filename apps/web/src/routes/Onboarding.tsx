@@ -47,7 +47,9 @@ export function Onboarding() {
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
-      <h2 className="text-xl font-semibold">{t('org.signupTitle')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
+        {t('org.signupTitle')}
+      </h2>
 
       <fieldset className="space-y-2">
         <legend className="mb-2">{t('org.type')}</legend>

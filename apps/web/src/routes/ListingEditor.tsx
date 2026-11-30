@@ -45,10 +45,15 @@ export function ListingEditor() {
 
   return (
     <div className="space-y-5">
-      <Link to="/listings/mine" className="text-green-800">
+      <Link
+        to="/listings/mine"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t(id ? 'listing.editTitle' : 'listing.newTitle')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
+        {t(id ? 'listing.editTitle' : 'listing.newTitle')}
+      </h2>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}

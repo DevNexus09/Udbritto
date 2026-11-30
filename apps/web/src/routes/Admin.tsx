@@ -20,18 +20,30 @@ export function Admin() {
   if (!user) return <Navigate to="/login" replace />
   return (
     <div className="space-y-4">
-      <Link to="/" className="text-green-800 underline">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('admin.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('admin.title')}</h2>
       <nav className="flex flex-wrap gap-x-5 gap-y-2">
-        <Link to="/admin/disputes" className="py-2 text-green-800 underline">
+        <Link
+          to="/admin/disputes"
+          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:border-green-700 hover:text-green-800"
+        >
           {t('admin.disputes')}
         </Link>
-        <Link to="/admin/invoices" className="py-2 text-green-800 underline">
+        <Link
+          to="/admin/invoices"
+          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:border-green-700 hover:text-green-800"
+        >
           {t('invoice.adminTitle')}
         </Link>
-        <Link to="/admin/metrics" className="py-2 text-green-800 underline">
+        <Link
+          to="/admin/metrics"
+          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:border-green-700 hover:text-green-800"
+        >
           {t('metrics.title')}
         </Link>
       </nav>
@@ -46,7 +58,7 @@ export function Admin() {
               setOrgs(null)
               setError(null)
             }}
-            className={`rounded-full px-3 py-1 text-sm ${s === status ? 'bg-green-700 text-white' : 'border border-gray-300'}`}
+            className={`rounded-full px-3 py-1 text-sm ${s === status ? 'bg-green-700 text-white shadow-sm' : 'border border-gray-300 bg-white text-gray-700 hover:border-green-700'}`}
           >
             {t(`orgStatus.${s}`)}
           </button>
@@ -63,7 +75,7 @@ export function Admin() {
           <li key={o.id}>
             <Link
               to={`/admin/orgs/${o.id}`}
-              className="block rounded-xl border border-gray-200 px-4 py-3"
+              className="block rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm transition hover:border-green-600 hover:shadow-md"
             >
               <p className="font-semibold">{o.name_bn}</p>
               <p className="text-sm text-gray-600">

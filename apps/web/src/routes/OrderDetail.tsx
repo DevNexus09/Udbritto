@@ -20,7 +20,7 @@ import { errorBox, input, primaryBtn } from '../ui'
 const POLL_MS = 15_000 // shortcut: polling, no websockets; upgrade if chat gets busy
 const CANCELLABLE = new Set(['requested', 'accepted', 'transport_agreed', 'ready_for_pickup'])
 const secondaryBtn = 'w-full rounded-xl border border-gray-300 py-3 text-lg'
-const box = 'space-y-3 rounded-xl border border-gray-200 p-4'
+const box = 'space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm'
 
 function ContactCard({ title, c }: { title: string; c: Contact }) {
   return (
@@ -29,7 +29,7 @@ function ContactCard({ title, c }: { title: string; c: Contact }) {
       <p>{c.name_bn}</p>
       <p>{c.address}</p>
       <a
-        className="text-green-800 underline"
+        className="font-medium text-green-700 hover:text-green-900 hover:underline"
         href={`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=17/${c.lat}/${c.lng}`}
         target="_blank"
         rel="noreferrer"
@@ -155,7 +155,10 @@ export function OrderDetail() {
 
   const header = (
     <>
-      <Link to={o?.side === 'admin' ? '/admin/disputes' : '/orders'} className="text-green-800">
+      <Link
+        to={o?.side === 'admin' ? '/admin/disputes' : '/orders'}
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800"
+      >
         {t('nav.back')}
       </Link>
       {error && (
@@ -442,56 +445,69 @@ export function OrderDetail() {
   return (
     <div className="space-y-4">
       {header}
-      <div>
-        <h2 className="text-xl font-semibold">{o.listing_title}</h2>
-        <p className="font-semibold text-green-800">{t(`orderStatus.${o.status}`)}</p>
-      </div>
-      <div className="space-y-1 text-sm text-gray-700">
-        <p>
-          {qtyLine} ·{' '}
-          {o.unit_price === 0
-            ? t('listing.free')
-            : t('listing.perUnit', { price: digits(`৳${o.unit_price}`), unit })}
-        </p>
-        <p>
-          {o.donor_name_bn} → {o.recipient_name_bn}
-        </p>
-        <p>{t('listing.until', { time: fmtTime(o.deadline) })}</p>
-        {o.transport_agreed_at && o.transport_mode && (
-          <p>
-            {t(`delivery.${o.transport_mode}`)} · {digits(`৳${o.transport_cost}`)}
-            {o.rider_name && ` · ${o.rider_name}`}
-            {o.rider_phone && ` · ${digits(o.rider_phone)}`}
-          </p>
-        )}
-        {o.qty_received !== null && o.condition && (
-          <p>
-            {t('order.qtyReceived', { unit })}: {digits(String(o.qty_received))} ·{' '}
-            {t(`condition.${o.condition}`)}
-          </p>
-        )}
-        {o.receipt_photo_url && (
-          <a href={o.receipt_photo_url} target="_blank" rel="noreferrer" className="underline">
-            {t('order.photo')}
-          </a>
-        )}
-        {o.cancel_reason && <p>{t('order.reasonShown', { reason: o.cancel_reason })}</p>}
-        {o.resolution_note && <p>{t('order.resolutionShown', { note: o.resolution_note })}</p>}
-      </div>
+      {/* Desktop: order details on the left, the message thread pinned on the right. */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
+              {o.listing_title}
+            </h2>
+            <span className="rounded-full bg-green-50 px-3 py-1 text-sm font-semibold text-green-800 ring-1 ring-green-200">
+              {t(`orderStatus.${o.status}`)}
+            </span>
+          </div>
+          <div className="space-y-1 rounded-xl bg-gray-50 p-4 text-sm text-gray-700">
+            <p>
+              {qtyLine} ·{' '}
+              {o.unit_price === 0
+                ? t('listing.free')
+                : t('listing.perUnit', { price: digits(`৳${o.unit_price}`), unit })}
+            </p>
+            <p>
+              {o.donor_name_bn} → {o.recipient_name_bn}
+            </p>
+            <p>{t('listing.until', { time: fmtTime(o.deadline) })}</p>
+            {o.transport_agreed_at && o.transport_mode && (
+              <p>
+                {t(`delivery.${o.transport_mode}`)} · {digits(`৳${o.transport_cost}`)}
+                {o.rider_name && ` · ${o.rider_name}`}
+                {o.rider_phone && ` · ${digits(o.rider_phone)}`}
+              </p>
+            )}
+            {o.qty_received !== null && o.condition && (
+              <p>
+                {t('order.qtyReceived', { unit })}: {digits(String(o.qty_received))} ·{' '}
+                {t(`condition.${o.condition}`)}
+              </p>
+            )}
+            {o.receipt_photo_url && (
+              <a href={o.receipt_photo_url} target="_blank" rel="noreferrer" className="underline">
+                {t('order.photo')}
+              </a>
+            )}
+            {o.cancel_reason && <p>{t('order.reasonShown', { reason: o.cancel_reason })}</p>}
+            {o.resolution_note && <p>{t('order.resolutionShown', { note: o.resolution_note })}</p>}
+          </div>
 
-      {o.donor_contact && o.recipient_contact ? (
-        <div className={`${box} grid grid-cols-1 gap-4`}>
-          {o.side !== 'donor' && <ContactCard title={t('order.donor')} c={o.donor_contact} />}
-          {o.side !== 'recipient' && (
-            <ContactCard title={t('order.recipient')} c={o.recipient_contact} />
+          {o.donor_contact && o.recipient_contact ? (
+            <div className={`${box} grid grid-cols-1 gap-4`}>
+              {o.side !== 'donor' && <ContactCard title={t('order.donor')} c={o.donor_contact} />}
+              {o.side !== 'recipient' && (
+                <ContactCard title={t('order.recipient')} c={o.recipient_contact} />
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">{t('order.contactHidden')}</p>
           )}
-        </div>
-      ) : (
-        <p className="text-sm text-gray-500">{t('order.contactHidden')}</p>
-      )}
 
-      {sections}
-      {o.side !== 'admin' && <Messages orderId={o.id} />}
+          {sections}
+        </div>
+        {o.side !== 'admin' && (
+          <aside className="lg:sticky lg:top-24">
+            <Messages orderId={o.id} />
+          </aside>
+        )}
+      </div>
     </div>
   )
 }

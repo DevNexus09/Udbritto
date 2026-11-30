@@ -2,9 +2,8 @@ import { lazy, Suspense, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth } from './auth'
-import { Bell } from './components/Bell'
 import { OfflineBanner } from './components/OfflineBanner'
-import { LangToggle } from './LangToggle'
+import { AppLayout } from './layout'
 import { Home } from './routes/Home'
 import { Login } from './routes/Login'
 
@@ -51,7 +50,7 @@ function Assistant() {
     <button
       type="button"
       onClick={() => setOpen(true)}
-      className="fixed right-4 bottom-4 z-40 rounded-full bg-green-700 px-5 py-4 text-lg font-semibold text-white shadow-lg"
+      className="fixed right-4 bottom-20 z-40 rounded-full bg-green-700 px-5 py-3 text-base font-semibold text-white shadow-lg shadow-green-900/20 transition hover:bg-green-800 lg:right-8 lg:bottom-8"
     >
       {t('chat.open')}
     </button>
@@ -62,52 +61,40 @@ function Shell() {
   const { t } = useTranslation()
   const { ready } = useAuth()
   return (
-    <div className="mx-auto min-h-dvh max-w-md bg-white px-4 pt-6 pb-28">
-      <header className="mb-8 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold text-green-800">{t('appName')}</h1>
-          <p className="text-sm text-gray-600">{t('tagline')}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {ready && <Bell />}
-          <LangToggle />
-        </div>
-      </header>
+    <AppLayout>
       <OfflineBanner />
-      <main>
-        {ready ? (
-          <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/login" element={<Login />} />
-              <Route path="/onboarding" element={<Onboarding />} />
-              <Route path="/admin" element={<Admin />} />
-              <Route path="/admin/orgs/:id" element={<AdminOrg />} />
-              <Route path="/browse" element={<Browse />} />
-              <Route path="/listings/mine" element={<MyListings />} />
-              <Route path="/listings/new" element={<ListingEditor />} />
-              <Route path="/listings/:id/edit" element={<ListingEditor />} />
-              <Route path="/needs" element={<Needs />} />
-              <Route path="/needs/near" element={<NeedsNear />} />
-              <Route path="/orders" element={<Orders />} />
-              <Route path="/orders/:id" element={<OrderDetail />} />
-              <Route path="/admin/disputes" element={<AdminDisputes />} />
-              <Route path="/notifications" element={<Notifications />} />
-              <Route path="/invoices" element={<Invoices />} />
-              <Route path="/impact" element={<Impact />} />
-              <Route path="/account" element={<Account />} />
-              <Route path="/privacy" element={<Privacy />} />
-              <Route path="/terms" element={<Terms />} />
-              <Route path="/admin/invoices" element={<AdminInvoices />} />
-              <Route path="/admin/metrics" element={<AdminMetrics />} />
-            </Routes>
-          </Suspense>
-        ) : (
-          <p className="text-gray-500">{t('loading')}</p>
-        )}
-      </main>
+      {ready ? (
+        <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/onboarding" element={<Onboarding />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="/admin/orgs/:id" element={<AdminOrg />} />
+            <Route path="/browse" element={<Browse />} />
+            <Route path="/listings/mine" element={<MyListings />} />
+            <Route path="/listings/new" element={<ListingEditor />} />
+            <Route path="/listings/:id/edit" element={<ListingEditor />} />
+            <Route path="/needs" element={<Needs />} />
+            <Route path="/needs/near" element={<NeedsNear />} />
+            <Route path="/orders" element={<Orders />} />
+            <Route path="/orders/:id" element={<OrderDetail />} />
+            <Route path="/admin/disputes" element={<AdminDisputes />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/invoices" element={<Invoices />} />
+            <Route path="/impact" element={<Impact />} />
+            <Route path="/account" element={<Account />} />
+            <Route path="/privacy" element={<Privacy />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route path="/admin/invoices" element={<AdminInvoices />} />
+            <Route path="/admin/metrics" element={<AdminMetrics />} />
+          </Routes>
+        </Suspense>
+      ) : (
+        <p className="text-gray-500">{t('loading')}</p>
+      )}
       {ready && <Assistant />}
-    </div>
+    </AppLayout>
   )
 }
 

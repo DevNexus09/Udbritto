@@ -67,7 +67,7 @@ function Card({ card, close }: { card: ChatCard; close: () => void }) {
           </p>
           <button
             type="button"
-            className="w-full rounded-xl bg-green-700 py-2 font-semibold text-white"
+            className="w-full rounded-lg bg-green-700 py-2 font-semibold text-white transition hover:bg-green-800"
             onClick={() =>
               go('/listings/new', {
                 parsed: {
@@ -90,7 +90,7 @@ function Card({ card, close }: { card: ChatCard; close: () => void }) {
           </p>
           <button
             type="button"
-            className="w-full rounded-xl bg-green-700 py-2 font-semibold text-white"
+            className="w-full rounded-lg bg-green-700 py-2 font-semibold text-white transition hover:bg-green-800"
             onClick={() => go('/needs', { needDraft: card.draft })}
           >
             {t('chat.review')}
@@ -153,7 +153,7 @@ export function AssistantChat({ close }: { close: () => void }) {
     <div
       role="dialog"
       aria-label={t('chat.title')}
-      className="fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[85dvh] max-w-md flex-col rounded-t-2xl border border-gray-200 bg-gray-50 shadow-xl"
+      className="fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[85dvh] max-w-md flex-col rounded-t-2xl border border-gray-200 bg-gray-50 shadow-xl lg:inset-x-auto lg:right-8 lg:bottom-8 lg:h-[70dvh] lg:w-[420px] lg:rounded-2xl"
     >
       <header className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
         <h2 className="font-semibold text-green-800">{t('chat.title')}</h2>
@@ -181,7 +181,10 @@ export function AssistantChat({ close }: { close: () => void }) {
               <Card key={j} card={c} close={close} />
             ))}
             {turn.error && (
-              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
+              <p
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800"
+              >
                 {turn.error === 'ai_failed'
                   ? t('chat.failed')
                   : t(`errors.${turn.error}`, { defaultValue: t('errors.unknown') })}
@@ -216,7 +219,7 @@ export function AssistantChat({ close }: { close: () => void }) {
         <button
           type="submit"
           disabled={busy || !text.trim()}
-          className="rounded-xl bg-green-700 px-4 font-semibold text-white disabled:opacity-60"
+          className="rounded-lg bg-green-700 px-4 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
         >
           {t('chat.send')}
         </button>

@@ -7,7 +7,7 @@ export function ListingCard({ listing: l, children }: { listing: Listing; childr
   const { t } = useTranslation()
   const unit = t(`unit.${l.unit}`)
   return (
-    <article className="space-y-2 rounded-xl border border-gray-200 p-4">
+    <article className="space-y-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <div className="flex gap-3">
         {l.photo_urls[0] && (
           <img src={l.photo_urls[0]} alt="" className="h-16 w-16 rounded-lg object-cover" />

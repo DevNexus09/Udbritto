@@ -22,7 +22,7 @@ import { errorBox, input, primaryBtn } from '../ui'
 export function NeedCard({ need: n, children }: { need: Need; children?: ReactNode }) {
   const { t } = useTranslation()
   return (
-    <article className="space-y-1 rounded-xl border border-gray-200 p-4">
+    <article className="space-y-1 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
       <h3 className="font-semibold">{n.what}</h3>
       <p className="text-sm text-gray-700">
         {t(`kind.${n.category}`)} · {digits(String(n.quantity))} {t(`unit.${n.unit}`)} ·{' '}
@@ -134,10 +134,13 @@ export function Needs() {
   const label = 'block space-y-2'
   return (
     <div className="space-y-5">
-      <Link to="/" className="text-green-800">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('need.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('need.title')}</h2>
 
       <form onSubmit={submit} className="space-y-4">
         <fieldset className="flex gap-2">
@@ -251,21 +254,23 @@ export function Needs() {
       <h3 className="text-lg font-semibold">{t('need.mine')}</h3>
       {!needs && <p className="text-gray-500">{t('loading')}</p>}
       {needs?.length === 0 && <p className="text-gray-600">{t('need.noneMine')}</p>}
-      {needs?.map((n) => (
-        <NeedCard key={n.id} need={n}>
-          <p className="text-sm">{t(`needState.${n.state}`)}</p>
-          {n.state === 'open' && <NeedMatches need={n} />}
-          {n.state === 'open' && (
-            <button
-              type="button"
-              onClick={() => void close(n.id)}
-              className="text-red-800 underline"
-            >
-              {t('need.close')}
-            </button>
-          )}
-        </NeedCard>
-      ))}
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        {needs?.map((n) => (
+          <NeedCard key={n.id} need={n}>
+            <p className="text-sm">{t(`needState.${n.state}`)}</p>
+            {n.state === 'open' && <NeedMatches need={n} />}
+            {n.state === 'open' && (
+              <button
+                type="button"
+                onClick={() => void close(n.id)}
+                className="text-red-800 underline"
+              >
+                {t('need.close')}
+              </button>
+            )}
+          </NeedCard>
+        ))}
+      </div>
     </div>
   )
 }

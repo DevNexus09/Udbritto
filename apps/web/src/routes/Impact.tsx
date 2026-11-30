@@ -10,7 +10,7 @@ import { errorBox } from '../ui'
 function Numbers({ d, partners }: { d: ImpactData; partners: string }) {
   const { t } = useTranslation()
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <Stat label={t('impact.meals')} value={num(d.meals)} />
       <Stat label={t('impact.kg')} value={num(d.kg)} />
       <Stat label={t('impact.saved')} value={taka(d.taka_saved)} note={t('impact.estimate')} />
@@ -36,10 +36,13 @@ export function Impact() {
 
   return (
     <div className="space-y-5">
-      <Link to="/" className="text-green-800 underline">
+      <Link
+        to="/"
+        className="inline-flex items-center text-sm font-medium text-gray-500 hover:text-green-800 lg:hidden"
+      >
         {t('nav.back')}
       </Link>
-      <h2 className="text-xl font-semibold">{t('impact.title')}</h2>
+      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('impact.title')}</h2>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}

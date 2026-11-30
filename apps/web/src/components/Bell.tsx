@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Icon } from './Icon'
 import { Link, useLocation } from 'react-router'
 import { api } from '../api/client'
 import { useAuth } from '../auth'
@@ -39,11 +40,11 @@ export function Bell() {
     <Link
       to="/notifications"
       aria-label={t('notif.bell', { count: unread })}
-      className="relative rounded-lg border border-green-700 px-3 py-1.5 text-sm text-green-800"
+      className="relative rounded-full p-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900"
     >
-      <span aria-hidden>🔔</span>
+      <Icon name="bell" className="size-6" />
       {unread > 0 && (
-        <span className="absolute -top-2 -right-2 rounded-full bg-red-600 px-1.5 text-xs text-white">
+        <span className="absolute -top-0.5 -right-0.5 min-w-5 rounded-full bg-red-600 px-1.5 text-center text-[11px] leading-5 font-semibold text-white ring-2 ring-white">
           {digits(String(Math.min(unread, 99)))}
         </span>
       )}
