@@ -103,7 +103,7 @@ async def test_full_flow_ends_in_dispute(
     assert r.json()["status"] == "disputed"
     assert r.json()["receipt_photo_url"]
 
-    disputes = (await client.get("/api/admin/orders", headers=admin)).json()
+    disputes = (await client.get("/api/admin/orders", headers=admin)).json()["items"]
     assert [d["id"] for d in disputes] == [oid]
     assert (await client.get(f"/api/orders/{oid}", headers=admin)).json()["side"] == "admin"
     r = await client.post(f"/api/admin/orders/{oid}/resolve", json={"note": "x"}, headers=rest)
@@ -197,7 +197,10 @@ async def test_messages_and_clean_completion(client: AsyncClient, orgs: dict[str
     )
     await client.post(f"/api/orders/{oid}/transport/accept", json={"version": 1}, headers=ngo)
     await client.post(f"/api/orders/{oid}/ready", headers=rest)
-    await client.post(f"/api/orders/{oid}/picked-up", headers=rest)
+    code = (await client.get(f"/api/orders/{oid}", headers=ngo)).json()["handover_code"]
+    assert (await client.get(f"/api/orders/{oid}", headers=rest)).json()["handover_code"] is None
+    r = await client.post(f"/api/orders/{oid}/picked-up", json={"code": code}, headers=rest)
+    assert r.status_code == 200, r.text
     ok = {"qty_received": 9, "condition": "concerns"}  # 90%: no dispute
     r = await client.post(f"/api/orders/{oid}/receive", json=ok, headers=ngo)
     assert r.json()["status"] == "completed"

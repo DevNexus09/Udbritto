@@ -80,3 +80,6 @@ class MetricsOut(BaseModel):
     ai_edited: int  # ... where the manager changed a key field before publishing
     ai_edit_rate: float | None
     repeat_no_shows: list[NoShowOrg]  # recipients with 2+ no-shows in the period
+    ratings: int  # given in the period (PLAN §12 #1)
+    avg_stars: float | None
+    blocked_orgs: int  # request-blocked right now for repeated no-shows

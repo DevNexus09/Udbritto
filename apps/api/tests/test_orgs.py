@@ -131,7 +131,7 @@ async def test_ngo_signup_docs_and_approval(
 
     assert (await client.get("/api/orgs/me", headers=adm)).json()["is_admin"] is True
     r = await client.get("/api/admin/orgs", headers=adm)
-    assert [o["id"] for o in r.json()] == [org_id]
+    assert [o["id"] for o in r.json()["items"]] == [org_id]
     r = await client.get(f"/api/admin/orgs/{org_id}", headers=adm)
     detail = r.json()
     assert detail["org"]["contact_phone"] == "+8801811111111"
@@ -143,7 +143,10 @@ async def test_ngo_signup_docs_and_approval(
     assert me["org"]["verification_status"] == "approved" and me["role"] == "manager"
     await assert_can_trade(db, "+8801711111111", allowed=True)
 
-    log = (await db.scalars(select(AuditLog))).one()
+    log = (await db.scalars(select(AuditLog).where(AuditLog.action == "org.approve"))).one()
+    assert await db.scalar(select(AuditLog.action).where(AuditLog.action != log.action)) == (
+        "org.view_members"  # the admin opened the org page above (PLAN AD4)
+    )
     assert log.action == "org.approve" and log.detail == {
         "from": "pending",
         "to": "approved",

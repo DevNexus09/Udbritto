@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from typing import get_args
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user, is_admin, verified_user
-from app.models import Org, User, VerificationDoc
+from app.models import Org, Rating, User, VerificationDoc
 from app.schemas.orgs import (
     MAX_DOC_BYTES,
     DocContentType,
@@ -18,9 +19,12 @@ from app.schemas.orgs import (
     MeOut,
     OrgIn,
     OrgOut,
+    RatingCommentOut,
+    TrustOut,
 )
 from app.services.auth import AuthError, normalize_phone
 from app.services.storage import confirm, presign_doc_upload
+from app.services.trust import stats, top_tags
 
 router = APIRouter(prefix="/orgs", tags=["orgs"])
 
@@ -129,3 +133,28 @@ async def confirm_doc(
             )
         await db.commit()
     return DocOut.model_validate(doc)
+
+
+async def trust_out(db: AsyncSession, org_id: uuid.UUID, comments: bool) -> TrustOut:
+    s = await stats(db, org_id, datetime.now(UTC))
+    notes = None
+    if comments:
+        q = (
+            select(Rating)
+            .where(Rating.ratee_org_id == org_id)
+            .order_by(Rating.created_at.desc())
+            .limit(50)
+        )
+        notes = [RatingCommentOut.model_validate(r) for r in (await db.scalars(q)).all()]
+    return TrustOut(**s, top_tags=await top_tags(db, org_id), comments=notes)
+
+
+@router.get("/{org_id}/trust")
+async def org_trust(
+    org_id: uuid.UUID, user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+) -> TrustOut:
+    """Aggregates for anyone signed in; comments only for admins and the rated org (PLAN T2)."""
+    org = await db.get(Org, org_id)
+    if org is None or org.verification_status != "approved":
+        raise HTTPException(404, "not_found")
+    return await trust_out(db, org_id, comments=is_admin(user) or user.org_id == org_id)

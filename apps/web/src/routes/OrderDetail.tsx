@@ -8,20 +8,25 @@ import {
   isAborted,
   CONDITIONS,
   DELIVERY_MODES,
+  DONOR_TAGS,
+  RECIPIENT_TAGS,
   type Condition,
   type Contact,
   type DeliveryMode,
   type Message,
   type OrderDetail as Detail,
+  type RatingTag,
 } from '../api/client'
 import { useAuth } from '../auth'
 import { FieldErr, useFieldErrors } from '../components/FormBits'
+import { TrustBadge } from '../components/TrustBadge'
 import { digits, fmtTime } from '../i18n'
 import { compressPhoto } from '../photo'
 import { errorBox, input, outlineBtn, primaryBtn } from '../ui'
 
 const POLL_MS = 15_000 // shortcut: polling, no websockets; upgrade if chat gets busy
 const CANCELLABLE = new Set(['requested', 'accepted', 'transport_agreed', 'ready_for_pickup'])
+const AWAITING_PICKUP = new Set(['accepted', 'transport_agreed', 'ready_for_pickup'])
 const secondaryBtn = 'w-full rounded-xl border border-gray-300 py-3 text-lg'
 const box = 'space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm'
 
@@ -158,6 +163,10 @@ export function OrderDetail() {
   const [photo, setPhoto] = useState<File | null>(null)
   const [note, setNote] = useState('')
   const [billable, setBillable] = useState('')
+  const [code, setCode] = useState('')
+  const [stars, setStars] = useState(0)
+  const [tags, setTags] = useState<RatingTag[]>([])
+  const [comment, setComment] = useState('')
 
   const fe = useFieldErrors<HTMLDivElement>()
   const fail = (e: unknown) => isAborted(e) || setError(e instanceof ApiError ? e.code : 'unknown')
@@ -390,7 +399,19 @@ export function OrderDetail() {
       </button>,
     )
 
-  if (o.side !== 'admin' && o.status === 'ready_for_pickup')
+  // The recipient's rider shows this code; the donor types it in to hand the food over (PLAN R8).
+  if (o.side === 'recipient' && o.handover_code && AWAITING_PICKUP.has(o.status))
+    sections.push(
+      <div key="code" className={box}>
+        <p className="font-semibold">{t('order.handoverCode')}</p>
+        <p className="text-4xl font-bold tracking-[0.3em] text-green-900" aria-live="polite">
+          {digits(o.handover_code)}
+        </p>
+        <p className="text-sm text-gray-600">{t('order.handoverHelp')}</p>
+      </div>,
+    )
+
+  if (o.side === 'recipient' && o.status === 'ready_for_pickup')
     sections.push(
       <button
         key="picked"
@@ -402,6 +423,104 @@ export function OrderDetail() {
         {t('order.markPickedUp')}
       </button>,
     )
+
+  if (o.side === 'donor' && o.status === 'ready_for_pickup')
+    sections.push(
+      <form
+        key="picked"
+        className={box}
+        onSubmit={submit(
+          // Bangla keyboards type ০-৯; the server compares ASCII digits.
+          () => api.markPickedUp(o.id, code.trim().replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))),
+          'order.confirmPickedUp',
+        )}
+      >
+        <label className="block space-y-1">
+          <span>{t('order.enterCode')}</span>
+          <input
+            className={`${input} text-center text-2xl tracking-[0.3em]`}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9০-৯]{4}"
+            maxLength={4}
+            required
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+          />
+        </label>
+        <button type="submit" disabled={busy} className={primaryBtn}>
+          {t('order.markPickedUp')}
+        </button>
+      </form>,
+    )
+
+  if (o.can_rate) {
+    const options = o.side === 'donor' ? RECIPIENT_TAGS : DONOR_TAGS
+    sections.push(
+      <form
+        key="rate"
+        className={box}
+        onSubmit={submit(() =>
+          api.rateOrder(o.id, { stars, tags, comment: comment.trim() || null }),
+        )}
+      >
+        <h3 className="font-semibold">
+          {t('rating.title', { org: o.side === 'donor' ? o.recipient_name_bn : o.donor_name_bn })}
+        </h3>
+        <fieldset className="flex gap-1">
+          <legend className="sr-only">{t('rating.stars')}</legend>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <label key={n} className="cursor-pointer text-3xl">
+              <input
+                type="radio"
+                name="stars"
+                className="sr-only"
+                required
+                checked={stars === n}
+                onChange={() => setStars(n)}
+              />
+              <span aria-hidden className={n <= stars ? 'text-amber-500' : 'text-gray-300'}>
+                ★
+              </span>
+              <span className="sr-only">{t('rating.starsN', { n })}</span>
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="flex flex-wrap gap-2">
+          <legend className="sr-only">{t('rating.tags')}</legend>
+          {options.map((g) => (
+            <label
+              key={g}
+              className={`cursor-pointer rounded-full px-3 py-1 text-sm ring-1 ${tags.includes(g) ? 'bg-green-50 text-green-900 ring-green-600' : 'ring-gray-300'}`}
+            >
+              <input
+                type="checkbox"
+                className="sr-only"
+                checked={tags.includes(g)}
+                onChange={() =>
+                  setTags((x) => (x.includes(g) ? x.filter((y) => y !== g) : [...x, g]))
+                }
+              />
+              {t(`rating.tag.${g}`)}
+            </label>
+          ))}
+        </fieldset>
+        <label className="block space-y-1">
+          <span>{t('rating.comment')}</span>
+          <textarea
+            className={input}
+            rows={2}
+            maxLength={300}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+        </label>
+        <button type="submit" disabled={busy || stars === 0} className={primaryBtn}>
+          {t('rating.submit')}
+        </button>
+      </form>,
+    )
+  }
 
   if (o.side === 'recipient' && o.status === 'picked_up')
     sections.push(
@@ -484,6 +603,50 @@ export function OrderDetail() {
       </form>,
     )
 
+  // Moderation (PLAN AD2): force-cancel before pickup; take the whole listing down.
+  if (o.side === 'admin')
+    sections.push(
+      <div key="moderate" className={box}>
+        <h3 className="font-semibold">{t('order.moderation')}</h3>
+        {CANCELLABLE.has(o.status) && (
+          <form
+            className="space-y-2"
+            onSubmit={submit(() => api.adminCancelOrder(o.id, reason.trim()), 'order.confirmAdminCancel')}
+          >
+            <label className="block space-y-1">
+              <span>{t('order.cancelReason')}</span>
+              <input
+                className={input}
+                required
+                minLength={2}
+                maxLength={500}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </label>
+            <button type="submit" disabled={busy} className="text-red-800 underline">
+              {t('order.adminCancel')}
+            </button>
+          </form>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          className="text-red-800 underline"
+          onClick={() => {
+            const why = window.prompt(t('order.takedownReason'))?.trim()
+            if (!why || why.length < 2) return
+            void act(async () => {
+              await api.adminTakedown(o.listing_id, why)
+              return api.order(o.id)
+            })
+          }}
+        >
+          {t('order.takedown')}
+        </button>
+      </div>,
+    )
+
   if (o.side === 'admin' && o.status === 'disputed')
     sections.push(
       <form
@@ -553,8 +716,14 @@ export function OrderDetail() {
                 : t('listing.perUnit', { price: digits(`৳${o.unit_price}`), unit })}
             </p>
             <p>
-              {o.donor_name_bn} → {o.recipient_name_bn}
+              {o.donor_name_bn} → {o.recipient_name_bn}{' '}
+              {o.side !== 'recipient' && (
+                <TrustBadge score={o.recipient_trust_score} count={o.recipient_ratings_count} />
+              )}
             </p>
+            {o.my_rating !== null && (
+              <p>{t('rating.given', { stars: digits(String(o.my_rating)) })}</p>
+            )}
             <p>{t('listing.until', { time: fmtTime(o.deadline) })}</p>
             {o.transport_agreed_at && o.transport_mode && (
               <p>

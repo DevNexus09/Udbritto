@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     MetaData,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -64,6 +65,9 @@ class User(Base):
     muted: Mapped[list[str]] = mapped_column(ARRAY(String(24)), default=list, server_default="{}")
     # Email critical events when the user has no working push subscription (PLAN N5).
     email_fallback: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    # Admin suspension (PLAN AD1): login and every token are refused while set.
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    suspend_reason: Mapped[str | None] = mapped_column(String(500))
     # Set by DELETE /auth/me: the row stays (orders point at it) but the phone is scrubbed.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -96,6 +100,11 @@ class Org(Base):
     contact_phone_alt: Mapped[str | None] = mapped_column(String(14))
     verification_status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
     review_note: Mapped[str | None] = mapped_column(String(1000))
+    # Trust (PLAN T1/T3): recomputed by app/services/trust.py on each rating and nightly.
+    trust_score: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))
+    ratings_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    no_show_count_30d: Mapped[int] = mapped_column(default=0, server_default="0")
+    request_blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -338,6 +347,9 @@ class Order(Base):
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"))
     resolution_note: Mapped[str | None] = mapped_column(String(1000))
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # deadline push
+    # Set at accept, shown only to the recipient; the donor enters it to mark pickup (PLAN R8).
+    handover_code: Mapped[str | None] = mapped_column(String(4))
+    handover_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )
@@ -359,6 +371,25 @@ class OrderEvent(Base):
     from_status: Mapped[str | None] = mapped_column(String(16))  # None when the order is created
     to_status: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class Rating(Base):
+    """One side's rating of the other after an order ends (PLAN T1). Tags: app/schemas/orders."""
+
+    __tablename__ = "ratings"
+    __table_args__ = (
+        CheckConstraint("stars BETWEEN 1 AND 5", name="stars"),
+        UniqueConstraint("order_id", "rater_org_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    rater_org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"))
+    ratee_org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    stars: Mapped[int] = mapped_column(SmallInteger)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(String(16)), default=list, server_default="{}")
+    comment: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class FeeEntry(Base):

@@ -41,6 +41,8 @@ NotificationType = Literal[
     "order_expired",
     "order_no_show",
     "order_message",
+    "rating_request",
+    "listing_removed",
     "deadline_soon",
     "need_match",
     "need_fulfilled",
@@ -110,6 +112,14 @@ TEXT: dict[str, dict[str, tuple[str, str]]] = {
     "order_message": {
         "bn": ("নতুন বার্তা", '{org}: "{title}" নিয়ে বার্তা'),
         "en": ("New message", '{org} sent a message about "{title}"'),
+    },
+    "rating_request": {
+        "bn": ("রেটিং দিন", '"{title}" অর্ডারটি কেমন ছিল? রেটিং দিন'),
+        "en": ("Rate this order", 'How did "{title}" go? Leave a rating'),
+    },
+    "listing_removed": {
+        "bn": ("অফার সরানো হয়েছে", 'অ্যাডমিন "{title}" সরিয়ে দিয়েছেন: {reason}'),
+        "en": ("Offer removed", 'An admin removed "{title}": {reason}'),
     },
     "deadline_soon": {
         "bn": ("আর ৩০ মিনিট", '"{title}" নেওয়ার সময় প্রায় শেষ'),

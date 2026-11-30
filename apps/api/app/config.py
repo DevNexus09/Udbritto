@@ -25,9 +25,15 @@ class Settings(BaseSettings):
 
     sms_backend: Literal["console"] = "console"
     # Transactional email (services/email.py). console = log only (dev/test).
-    email_backend: Literal["console", "resend"] = "console"
+    email_backend: Literal["console", "resend", "smtp"] = "console"
     email_from: str = "Udbritto <no-reply@udbritto.invalid>"
     resend_api_key: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # overrides email_from for smtp (Gmail rewrites other senders anyway)
 
     # Cloudflare R2 (S3 API). Docs bucket: private, CORS allowing PUT from the web app.
     r2_account_id: str = "dev"
@@ -121,6 +127,7 @@ def check_prod(s: Settings) -> None:
             "WEB_URL: https prod URL",
         ),
         (s.email_backend == "resend" and not s.resend_api_key, "Set RESEND_API_KEY"),
+        (s.email_backend == "smtp" and not s.smtp_host, "Set SMTP_HOST"),
         (not s.sentry_dsn, "Set SENTRY_DSN"),
         (
             any(x in s.photos_public_url for x in (".invalid", "example", "localhost")),

@@ -21,19 +21,45 @@ Cloud Run (`udbritto-api`), on top of the README list:
 | `EMAIL_BACKEND=resend`, `EMAIL_FROM`, `RESEND_API_KEY` | Password reset / verification / invoice emails. `console` is refused in prod |
 | `WEB_URL` | Web app origin used in email links (`https://app.udbritto.com`). Must be https in prod |
 
+Tuning (defaults are fine unless noted):
+
+| Var | Default | Notes |
+|---|---|---|
+| `PILOT_BBOX` | greater Dhaka | **Set to the pilot zone**, JSON `[min_lat,min_lng,max_lat,max_lng]`. Viewers without an approved org only browse inside it |
+| `MATCH_RADIUS_KM`, `BROWSE_RADIUS_KM` | 5, 15 | Road km (straight line × 1.4) for need alerts vs browse / "needs near me" |
+| `AI_MODEL` | `claude-opus-5-5` | Listing parser model. Run the parser eval before changing it |
+| `AI_PARSES_PER_ORG_PER_DAY`, `ASSISTANT_MESSAGES_PER_USER_PER_DAY` | 30, 40 | AI cost caps; the assistant's draft tool shares the parse quota |
+| `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | 15, 30 | Session lifetimes |
+| `OTP_MINUTES`, `OTP_MAX_ATTEMPTS`, `OTP_SENDS_PER_PHONE_PER_15MIN` | 5, 5, 3 | Optional personal phone verification only; login never uses SMS |
+| `SMS_BACKEND` | `console` | Only `console` exists (codes go to the log). Until a real gateway is added, phone verification can't be completed in prod — fine, it's optional |
+| `COOKIE_SAMESITE` | `lax` | Keep `lax`; API and web share one registrable domain |
+| `IMPACT_*` | see `config.py` | Factors behind the Impact page numbers |
+
 The API refuses to start in prod (`check_prod` in `apps/api/app/config.py`) if a secret is shorter than 32 chars or contains `change-me`, or if `SENTRY_DSN`, `ANTHROPIC_API_KEY`, a real `PHOTOS_PUBLIC_URL`, or a key for at least one assistant route is missing.
+
+**LLM disclosure:** the listing parser sends listing text to Anthropic; the assistant sends chat text to Google (Gemini) and OpenRouter, whose free-tier providers may store or train on it. This is disclosed in the privacy policy (`apps/web/src/routes/Legal.tsx`, bn + en) and in `pilot-guide-bn.md`. Adding a provider to `COPILOT_LLM_ANSWER_ROUTES` or changing `AI_MODEL` to another vendor means updating both first.
 
 GitHub variables: `WEB_SENTRY_DSN` (web errors, optional), `BACKUP_ENABLED=true` once the backup secrets exist.
 
-**Cloud Scheduler:** `POST https://api.udbritto.com/api/internal/jobs/deadline-reminders` every 10 minutes, header `X-Job-Secret: <JOBS_SECRET>`. It sends 30-minute deadline reminders, purges assistant chats and notifications older than 30 days, and idempotency keys older than 24 hours. A second job, `POST …/api/internal/jobs/orphan-photos` once a day (same header), deletes listing photos uploaded over 24 hours ago that no listing uses. Staging gets the same jobs pointed at its own API.
-
-Phase 3 jobs (same header, all idempotent):
+**Cloud Scheduler** — one HTTP job per row, `POST https://api.udbritto.com/api/internal/jobs/<name>`, header `X-Job-Secret: <JOBS_SECRET>`, time zone `Asia/Dhaka`. Staging gets the same jobs pointed at its own API. All jobs are idempotent, so a retry or a manual run is safe.
 
 | Job | Schedule | What it does |
 |---|---|---|
-| `order-lifecycle` | every 10 min | `requested` past the listing deadline → `expired` (portions released); accepted orders not picked up by deadline + 60 min → `no_show`; `picked_up` with no receipt after 24 h → `completed` and billed |
-| `notify-drain` | every 1 min | retries failed push/email deliveries (1, 5, 15 min backoff, 4 tries) |
-| `monthly-invoices` | `0 3 1 * *`, time zone Asia/Dhaka | issues last month's invoice to each restaurant with a fee > 0 and notifies + emails it |
+| `deadline-reminders` | `*/10 * * * *` | 30-minute deadline reminders; purges assistant chats and notifications older than 30 days and idempotency keys older than 24 h |
+| `order-lifecycle` | `*/10 * * * *` | `requested` past the listing deadline → `expired` (portions released); accepted orders not picked up by deadline + 60 min → `no_show`; `picked_up` with no receipt after 24 h → `completed` and billed |
+| `notify-drain` | `* * * * *` | retries failed push/email deliveries (1, 5, 15 min backoff, 4 tries) |
+| `orphan-photos` | `0 4 * * *` | deletes listing photos uploaded over 24 h ago that no listing uses |
+| `monthly-invoices` | `0 3 1 * *` | issues last month's invoice to each restaurant with a fee > 0 and notifies + emails it |
+| `trust-scores` | `30 4 * * *` | recomputes every approved org's trust score and 30-day no-show count; lifts no-show request blocks that have aged out |
+
+```bash
+gcloud scheduler jobs create http udbritto-order-lifecycle --location <region> \
+  --schedule "*/10 * * * *" --time-zone Asia/Dhaka --http-method POST \
+  --uri https://api.udbritto.com/api/internal/jobs/order-lifecycle \
+  --headers X-Job-Secret=<JOBS_SECRET> --attempt-deadline 120s
+```
+
+Repeat with each name and schedule from the table. When `JOBS_SECRET` rotates, update every job (`gcloud scheduler jobs update http … --update-headers`).
 
 `GET /api/internal/jobs/health` returns 503 while any job's last good run is older than twice its interval, including right after a fresh deploy: run `monthly-invoices` once by hand (safe; it only issues months not yet issued) so its 31-day clock starts.
 
@@ -124,13 +150,13 @@ score below the bar; add a case for every real-world miss found in the pilot.
 | No-shows | Accepted orders never picked up before the deadline | < 10% |
 | Disputes | Received short or unsafe | low and falling |
 | AI drafts edited | Published AI drafts where the manager changed kind/title/qty/unit/price/storage/deadline | falling. High = improve the prompt (run the eval first) |
-| Repeated no-shows | Recipients with 2+ no-shows: call them, then suspend if it continues | — |
+| Repeated no-shows | 3 recipient no-shows in 30 days block new requests for 7 days automatically (403 `requests_blocked`). Call the org; lift early from its admin page ("Lift block", audited as `org.unblock`); suspend if it continues | — |
 
 Also check "restaurants posting without help" by asking in the WhatsApp group. Note the numbers weekly in a shared sheet. The exit criteria for growth are in PLAN §6, Phase 10.
 
 ## Privacy requests
 
-Users can download their data and delete their account themselves (**আমার অ্যাকাউন্ট**). Deletion scrubs the phone number, push subscriptions, notifications and assistant chats, revokes all sessions, and frees the number for a fresh signup. Orders and order messages stay as the organization's business records. If someone asks by phone instead, sign in as nobody else. Ask them to use the page, or run the same steps in SQL and record it in `audit_log`.
+Users can download their data and delete their account themselves (**আমার অ্যাকাউন্ট**). Deletion scrubs name, username, email, phone and password, push subscriptions, notifications and assistant chats, revokes all sessions, and frees the username/email/phone for a fresh signup. Orders and order messages stay as the organization's business records. If someone asks by phone instead, never sign in as them. Ask them to use the page, or run the same steps in SQL and record it in `audit_log`.
 
 ## Security checks before launch
 
@@ -139,6 +165,19 @@ Users can download their data and delete their account themselves (**আমা�
 - Dependabot PRs weekly. Merge them only when CI is green.
 - R2: the docs and backup buckets have **no** public access. Only the photos bucket is public.
 - Lighthouse (mobile, throttled) on `/browse`: PWA and accessibility scores ≥ 90.
+
+## Launch sign-off (IMPROVEMENT_PLAN Phase 5)
+
+Tick each in the release issue; launch only when all are done.
+
+- [ ] **Scheduler**: all six jobs above exist in prod and staging; `GET /api/internal/jobs/health` is 200 on both (run `monthly-invoices` once by hand first).
+- [ ] **Restore drill**: run **Actions → Backup → Run workflow** with "Run the restore drill" ticked; it is green.
+- [ ] **Backup-failure alert**: run the backup workflow once with `BACKUP_DATABASE_URL` deliberately wrong; a "Backup workflow failed" issue opens and the admins get the email. Put the secret back and re-run green.
+- [ ] **Staging dry run** on a real low-end Android phone, Chrome DevTools/network throttled to 3G: signup → email verify → org (with contact phone) → admin approve → listing (AI draft) → request → accept → transport → ready → picked up → received; plus forgot-password and a no-show via `order-lifecycle`. Log every problem as an issue labelled `pilot-blocker` or `pilot-later`; launch with zero open `pilot-blocker`.
+- [ ] **Prod env**: every var in "Production config checklist" set, `PILOT_BBOX` = pilot zone; the new revision starts (so `check_prod` passed) and `/api/health/ready` is 200.
+- [ ] **First admin** created with `app.cli create-admin`, logged in on the web, can open Admin.
+- [ ] **Uptime + Sentry alerts** fire once (pause the API on staging for 10 minutes; throw a test error).
+- [ ] Print [pilot-guide-bn.md](pilot-guide-bn.md) with the WhatsApp group and admin numbers filled in.
 
 ## Still open (not code)
 

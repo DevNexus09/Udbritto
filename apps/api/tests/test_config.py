@@ -44,6 +44,7 @@ def test_good_prod_config_loads() -> None:
         {"web_url": "http://localhost:5173"},
         {"web_url": "http://app.udbritto.com"},
         {"resend_api_key": ""},
+        {"email_backend": "smtp", "smtp_host": ""},
         {"sentry_dsn": ""},
         {"photos_public_url": "https://photos.example.invalid"},
         {"anthropic_api_key": ""},
@@ -60,3 +61,37 @@ async def test_console_email_logs_rendered_message(caplog: pytest.LogCaptureFixt
     assert "Udbritto: verify your email" in caplog.text and "https://x/v" in caplog.text
     subject, body = render("password_reset", {"name": "রিনা", "link": "L"}, "bn")
     assert "পাসওয়ার্ড" in subject and "রিনা" in body and "L" in body
+
+
+async def test_smtp_email_sends_over_starttls(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[Any] = []
+
+    class FakeSMTP:
+        def __init__(self, host: str, port: int, timeout: int) -> None:
+            sent.append((host, port))
+
+        def __enter__(self) -> "FakeSMTP":
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            pass
+
+        def starttls(self) -> None:
+            sent.append("tls")
+
+        def login(self, user: str, pw: str) -> None:
+            sent.append(user)
+
+        def send_message(self, msg: Any) -> None:
+            sent.append((msg["From"], msg["To"], msg["Subject"]))
+
+    s = Settings(email_backend="smtp", smtp_host="smtp.x", smtp_user="u", smtp_from="f@x")
+    monkeypatch.setattr("app.services.email.get_settings", lambda: s)
+    monkeypatch.setattr("app.services.email.smtplib.SMTP", FakeSMTP)
+    await send_email("a@example.com", "verify_email", {"name": "R", "link": "L"}, "en")
+    assert sent == [
+        ("smtp.x", 587),
+        "tls",
+        "u",
+        ("f@x", "a@example.com", "Udbritto: verify your email"),
+    ]

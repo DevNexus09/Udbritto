@@ -3,10 +3,10 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from statistics import median
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -18,19 +18,34 @@ from app.models import (
     Listing,
     Order,
     Org,
+    Rating,
     SafetyRule,
     TransportRate,
     User,
     VerificationDoc,
 )
+from app.pagination import Page, PageParams, page_params, paginate, paginate_rows
 from app.qty import check_qty
 from app.routers.fees import Month, invoice_csv, invoice_totals
-from app.routers.orders import Donor, Recipient, _get, base_out, detail
+from app.routers.listings import _out as listing_out
+from app.routers.listings import close_listing
+from app.routers.orders import CANCELLABLE, Donor, Recipient, _get, base_out, detail
+from app.routers.orgs import trust_out
+from app.schemas.admin import AdminReasonIn, AdminUserOut, AuditOut
 from app.schemas.auth import AdminFlagIn
 from app.schemas.fees import InvoiceOut, InvoiceReasonIn, MetricsOut, NoShowOrg, PaidIn
-from app.schemas.listings import SafetyRuleIn, TransportRateIn
+from app.schemas.listings import ListingOut, SafetyRuleIn, TransportRateIn
 from app.schemas.orders import OrderDetailOut, OrderOut, OrderStatus, ResolveIn
-from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
+from app.schemas.orgs import (
+    AdminDocOut,
+    AdminOrgOut,
+    DocOut,
+    MemberOut,
+    OrgOut,
+    OrgStatus,
+    ReviewIn,
+)
+from app.services.auth import AuthError, revoke_user_families, send_password_reset
 from app.services.fees import record_fee
 from app.services.needs import sync_need
 from app.services.notify import enqueue, send_queued
@@ -77,16 +92,157 @@ async def set_admin(
     await db.commit()
 
 
+def _like(q: str) -> str:
+    """An ILIKE pattern matching `q` anywhere, with its own % and _ taken literally."""
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _audit(admin: User, action: str, entity_id: object, **detail: Any) -> AuditLog:
+    return AuditLog(actor_id=admin.id, action=action, entity_id=str(entity_id), detail=detail)
+
+
+@router.get("/users")
+async def list_users(
+    q: str | None = Query(None, max_length=100),
+    p: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_session),
+) -> Page[AdminUserOut]:
+    """Newest first; `q` matches username, email, name or phone (PLAN AD1)."""
+    stmt = select(User)
+    if q and q.strip():
+        like = _like(q.strip())
+        name = User.first_name + " " + User.last_name
+        stmt = stmt.where(
+            or_(
+                User.username.ilike(like),
+                User.email.ilike(like),
+                name.ilike(like),
+                User.phone.ilike(like),
+            )
+        )
+    got = await paginate(db, stmt, User, p)
+    org_ids = {u.org_id for u in got.items if u.org_id}
+    names = dict((await db.execute(select(Org.id, Org.name_bn).where(Org.id.in_(org_ids)))).all())
+    items = [
+        AdminUserOut.model_validate(u).model_copy(update={"org_name_bn": names.get(u.org_id)})
+        for u in got.items
+    ]
+    return Page(items=items, next_cursor=got.next_cursor)
+
+
+async def _target(db: AsyncSession, user_id: uuid.UUID) -> User:
+    user = await db.get(User, user_id, with_for_update=True)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(404, "not_found")
+    return user
+
+
+@router.post("/users/{user_id}/suspend")
+async def suspend_user(
+    user_id: uuid.UUID,
+    body: AdminReasonIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> AdminUserOut:
+    """Blocks login and every live session at once. Admins must be demoted first."""
+    user = await _target(db, user_id)
+    if user.is_admin:
+        raise HTTPException(409, "admin_target")
+    if user.suspended_at is None:
+        user.suspended_at, user.suspend_reason = datetime.now(UTC), body.reason
+        await revoke_user_families(db, user.id)
+        db.add(_audit(admin, "user.suspend", user.id, reason=body.reason))
+        await db.commit()
+    return AdminUserOut.model_validate(user)
+
+
+@router.post("/users/{user_id}/unsuspend")
+async def unsuspend_user(
+    user_id: uuid.UUID, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_session)
+) -> AdminUserOut:
+    user = await _target(db, user_id)
+    if user.suspended_at is not None:
+        user.suspended_at, user.suspend_reason = None, None
+        db.add(_audit(admin, "user.unsuspend", user.id))
+        await db.commit()
+    return AdminUserOut.model_validate(user)
+
+
+@router.post("/users/{user_id}/password-reset", status_code=202)
+async def reset_user_password(
+    user_id: uuid.UUID, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_session)
+) -> None:
+    """Email the user a reset link; the admin never sees or sets the password."""
+    user = await _target(db, user_id)
+    try:
+        await send_password_reset(db, user)
+    except AuthError as e:
+        raise HTTPException(e.status, e.code) from e
+    db.add(_audit(admin, "user.password_reset", user.id))
+    await db.commit()
+
+
+@router.get("/audit")
+async def audit_log(
+    actor: uuid.UUID | None = None,
+    entity: str | None = Query(None, max_length=40),
+    action: str | None = Query(None, max_length=40),
+    from_: datetime | None = Query(None, alias="from"),
+    to: datetime | None = None,
+    p: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_session),
+) -> Page[AuditOut]:
+    """Newest first. `action` matches a prefix, so `org.` lists every org action (PLAN AD3)."""
+    stmt = select(AuditLog, User.username).outerjoin(User, User.id == AuditLog.actor_id)
+    if actor:
+        stmt = stmt.where(AuditLog.actor_id == actor)
+    if entity:
+        stmt = stmt.where(AuditLog.entity_id == entity)
+    if action:
+        stmt = stmt.where(AuditLog.action.startswith(action, autoescape=True))
+    if from_:
+        stmt = stmt.where(AuditLog.at >= from_)
+    if to:
+        stmt = stmt.where(AuditLog.at < to)
+    got = await paginate_rows(db, stmt, AuditLog, p, at="at")
+    items = [
+        AuditOut.model_validate(a).model_copy(update={"actor_username": name})
+        for a, name in got.items
+    ]
+    return Page(items=items, next_cursor=got.next_cursor)
+
+
 @router.get("/orgs")
 async def list_orgs(
-    status: OrgStatus = "pending", db: AsyncSession = Depends(get_session)
-) -> list[OrgOut]:
-    q = select(Org).where(Org.verification_status == status).order_by(Org.created_at).limit(200)
-    return [OrgOut.model_validate(o) for o in (await db.scalars(q)).all()]
+    status: OrgStatus | Literal["all"] = "pending",
+    q: str | None = Query(None, max_length=100),
+    p: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_session),
+) -> Page[OrgOut]:
+    """Newest first; `q` matches the name, a contact phone or a member's username (PLAN O8)."""
+    stmt = select(Org)
+    if status != "all":
+        stmt = stmt.where(Org.verification_status == status)
+    if q and q.strip():
+        like = _like(q.strip())
+        member = select(User.id).where(User.org_id == Org.id, User.username.ilike(like)).exists()
+        stmt = stmt.where(
+            or_(
+                Org.name_bn.ilike(like),
+                Org.name_en.ilike(like),
+                Org.contact_phone.ilike(like),
+                Org.contact_phone_alt.ilike(like),
+                member,
+            )
+        )
+    got = await paginate(db, stmt, Org, p)
+    return Page(items=[OrgOut.model_validate(o) for o in got.items], next_cursor=got.next_cursor)
 
 
 @router.get("/orgs/{org_id}")
-async def get_org(org_id: uuid.UUID, db: AsyncSession = Depends(get_session)) -> AdminOrgOut:
+async def get_org(
+    org_id: uuid.UUID, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_session)
+) -> AdminOrgOut:
     org = await db.get(Org, org_id)
     if org is None:
         raise HTTPException(404, "not_found")
@@ -103,7 +259,37 @@ async def get_org(org_id: uuid.UUID, db: AsyncSession = Depends(get_session)) ->
             )
             for d in docs
         ],
+        trust=await trust_out(db, org.id, comments=True),
+        members=await _members(db, admin, org.id),
     )
+
+
+async def _members(db: AsyncSession, admin: User, org_id: uuid.UUID) -> list[MemberOut]:
+    """Members with personal phones; every view is audited (PLAN AD4)."""
+    q = (
+        select(User)
+        .where(User.org_id == org_id, User.deleted_at.is_(None))
+        .order_by(User.created_at)
+    )
+    members = [MemberOut.model_validate(u) for u in (await db.scalars(q)).all()]
+    db.add(_audit(admin, "org.view_members", org_id))
+    await db.commit()
+    return members
+
+
+@router.post("/orgs/{org_id}/unblock")
+async def unblock_org(
+    org_id: uuid.UUID, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_session)
+) -> OrgOut:
+    """Clear a no-show request block (PLAN T3); it stays clear until the next no-show."""
+    org = await db.get(Org, org_id, with_for_update=True)
+    if org is None:
+        raise HTTPException(404, "not_found")
+    until, org.request_blocked_until = org.request_blocked_until, None
+    detail = {"was_until": until.isoformat() if until else None}
+    db.add(AuditLog(actor_id=admin.id, action="org.unblock", entity_id=str(org.id), detail=detail))
+    await db.commit()
+    return OrgOut.model_validate(org)
 
 
 @router.post("/orgs/{org_id}/review")
@@ -221,18 +407,75 @@ async def edit_transport_rate(
 
 @router.get("/orders")
 async def list_orders(
-    status: OrderStatus = "disputed", db: AsyncSession = Depends(get_session)
-) -> list[OrderOut]:
+    status: OrderStatus = "disputed",
+    p: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_session),
+) -> Page[OrderOut]:
     q = (
         select(Order, Listing, Donor, Recipient)
         .join(Listing, Listing.id == Order.listing_id)
         .join(Donor, Donor.id == Listing.org_id)
         .join(Recipient, Recipient.id == Order.recipient_org_id)
         .where(Order.status == status)
-        .order_by(Order.created_at)
-        .limit(200)
     )
-    return [OrderOut(**base_out(*row, "admin")) for row in (await db.execute(q)).all()]
+    got = await paginate_rows(db, q, Order, p)
+    items = [OrderOut(**base_out(o, li, d, r, "admin")) for o, li, d, r in got.items]
+    return Page(items=items, next_cursor=got.next_cursor)
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(
+    order_id: uuid.UUID,
+    body: AdminReasonIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> OrderDetailOut:
+    """Force-cancel any order not yet picked up (PLAN AD2); both sides are told."""
+    order = await db.get(Order, order_id, with_for_update=True)
+    if order is None:
+        raise HTTPException(404, "not_found")
+    if order.status not in CANCELLABLE:
+        raise HTTPException(409, "invalid_transition")
+    await release(db, order)
+    order.cancel_reason = body.reason
+    await transition(db, order, "cancelled", "admin", admin.id, {"reason": body.reason})
+    await sync_need(db, order.need_id)
+    db.add(_audit(admin, "order.cancel", order.id, reason=body.reason))
+    await db.commit()
+    await send_queued(db)
+    return await detail(db, order, "admin")
+
+
+@router.post("/listings/{listing_id}/takedown")
+async def takedown_listing(
+    listing_id: uuid.UUID,
+    body: AdminReasonIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> ListingOut:
+    """Remove a listing and cancel every order not yet picked up (PLAN AD2)."""
+    listing = await db.get(Listing, listing_id, with_for_update=True)
+    if listing is None:
+        raise HTTPException(404, "not_found")
+    if listing.status == "withdrawn":
+        raise HTTPException(409, "invalid_transition")
+    orders = await close_listing(
+        db, listing, tuple(CANCELLABLE), body.reason, "admin", admin.id, None
+    )
+    db.add(
+        _audit(
+            admin,
+            "listing.takedown",
+            listing.id,
+            reason=body.reason,
+            cancelled=[str(o.id) for o in orders],
+        )
+    )
+    payload = {"title": listing.title_bn, "reason": body.reason}
+    await enqueue(db, [listing.org_id], "listing_removed", payload)
+    await db.commit()
+    await send_queued(db)
+    return listing_out(listing, datetime.now(UTC))
 
 
 @router.post("/orders/{order_id}/resolve")
@@ -386,8 +629,10 @@ async def metrics(
     now = datetime.now(UTC)
     since = now - timedelta(days=days)
 
+    # Orders for listings posted since `since` are newer still: don't scan older ones (PLAN AD5).
     first_request = (
         select(Order.listing_id, func.min(Order.created_at).label("at"))
+        .where(Order.created_at >= since)
         .group_by(Order.listing_id)
         .subquery()
     )
@@ -429,7 +674,16 @@ async def metrics(
         )
     )
     no_shows = sum(no_show_orgs.values())
+    n_ratings, avg_stars = (
+        await db.execute(
+            select(func.count(), func.avg(Rating.stars)).where(Rating.created_at >= since)
+        )
+    ).one()
+    blocked = await db.scalar(select(func.count()).where(Org.request_blocked_until > now))
     return MetricsOut(
+        ratings=n_ratings,
+        avg_stars=round(float(avg_stars), 2) if avg_stars is not None else None,
+        blocked_orgs=blocked or 0,
         days=days,
         listings_posted=len(posted),
         listings_claimed=len(claimed),

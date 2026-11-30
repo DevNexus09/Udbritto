@@ -56,6 +56,11 @@ async def transition(
     )
     order.status = to
     await tell(db, order, NOTIFY_ON[to], actor)
+    if to == "completed":  # both sides are asked to rate (PLAN T2)
+        donor_id = await db.scalar(select(Listing.org_id).where(Listing.id == order.listing_id))
+        payload = {"title": order.title_snapshot, "order_id": str(order.id)}
+        both = [o for o in (donor_id, order.recipient_org_id) if o]
+        await enqueue(db, both, "rating_request", payload)
 
 
 async def tell(db: AsyncSession, order: Order, type_: str, actor: Actor) -> None:

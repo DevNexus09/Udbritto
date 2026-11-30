@@ -17,12 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import get_session
 from app.idempotency import KEEP_HOURS
-from app.models import AssistantMessage, IdempotencyKey, JobRun, Listing, Notification, Order
+from app.models import AssistantMessage, IdempotencyKey, JobRun, Listing, Notification, Order, Org
 from app.services.fees import issue_invoices, record_fee
 from app.services.needs import sync_need
 from app.services.notify import deliver, enqueue, send_queued
 from app.services.orders import release, transition
 from app.services.storage import delete_objects, list_objects
+from app.services.trust import recompute
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ INTERVALS = {
     "order-lifecycle": timedelta(minutes=10),
     "notify-drain": timedelta(minutes=1),
     "monthly-invoices": timedelta(days=31),
+    "trust-scores": timedelta(days=1),
 }
 
 # Accepted orders still waiting for pickup.
@@ -215,10 +217,28 @@ async def _order_lifecycle(db: AsyncSession, now: datetime) -> dict[str, Any]:
                 await record_fee(db, order, listing, qty)
             await transition(db, order, to, "system", None, data)
             await sync_need(db, order.need_id)
+            if to == "no_show":
+                await recompute(db, order.recipient_org_id, now, block=True)
         await db.commit()
         await send_queued(db)
         out[to] = len(rows)
     return out
+
+
+@router.post("/trust-scores")
+async def trust_scores(db: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    return await _run(db, "trust-scores", lambda: _trust_scores(db))
+
+
+async def _trust_scores(db: AsyncSession) -> dict[str, Any]:
+    """Nightly: age the 30/90-day windows in every approved org's trust fields.
+    shortcut: one pass over all approved orgs; batch it if orgs pass ~5k."""
+    now = datetime.now(UTC)
+    ids = (await db.scalars(select(Org.id).where(Org.verification_status == "approved"))).all()
+    for org_id in ids:
+        await recompute(db, org_id, now)
+    await db.commit()
+    return {"orgs": len(ids)}
 
 
 @router.post("/notify-drain")

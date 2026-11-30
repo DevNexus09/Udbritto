@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
 import { api, ApiError, type Order } from '../api/client'
 import { useAuth } from '../auth'
+import { TrustBadge } from '../components/TrustBadge'
 import { digits, fmtTime } from '../i18n'
 import { errorBox } from '../ui'
 
@@ -28,6 +29,12 @@ export function OrderRow({ order: o }: { order: Order }) {
       <p className="text-sm text-gray-600">
         {other} · {digits(String(qty))} {t(`unit.${o.unit}`)} · {fmtTime(o.created_at)}
         {o.group_id && ` · ${t('order_group')}`}
+        {o.side === 'donor' && (
+          <>
+            {' '}
+            <TrustBadge score={o.recipient_trust_score} count={o.recipient_ratings_count} />
+          </>
+        )}
       </p>
     </Link>
   )

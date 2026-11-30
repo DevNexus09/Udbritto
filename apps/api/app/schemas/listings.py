@@ -75,6 +75,8 @@ class BrowseOut(ListingOut):
     org_name_bn: str
     org_type: OrgType
     zone: str | None
+    org_trust_score: float | None
+    org_ratings_count: int
     lat: float  # blurred ~300 m
     lng: float
     distance_km: float | None  # None when the viewer has no org location (demo mode)

@@ -81,6 +81,12 @@ export function AdminMetrics() {
               value={pct(m.ai_edit_rate)}
               note={t('metrics.aiDrafts', { n: num(m.ai_drafts) })}
             />
+            <Stat
+              label={t('metrics.avgStars')}
+              value={m.avg_stars === null ? '—' : digits(`★ ${m.avg_stars.toFixed(1)}`)}
+              note={t('metrics.ratings', { n: num(m.ratings) })}
+            />
+            <Stat label={t('metrics.blockedOrgs')} value={num(m.blocked_orgs)} />
           </div>
           {m.repeat_no_shows.length > 0 && (
             <section className="space-y-2">

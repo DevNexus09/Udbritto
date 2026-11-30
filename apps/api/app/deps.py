@@ -22,6 +22,8 @@ async def current_user(
     user = await db.get(User, user_id)
     if user is None or user.deleted_at is not None:  # a deleted account's live token dies too
         raise HTTPException(401, "invalid_token")
+    if user.suspended_at is not None:
+        raise HTTPException(403, "account_suspended")
     # Tokens issued before a password change die.
     if iat < user.password_changed_at.timestamp():
         raise HTTPException(401, "invalid_token")

@@ -132,9 +132,23 @@ test('pilot flow end to end', async ({ browser }) => {
   await rest.getByRole('button', { name: bn.order.markReady }).click()
   await status(rest, 'ready_for_pickup')
 
+  // Handover (R8): the NGO's code, typed in by the restaurant (Bangla digits are fine).
   await ngo.reload()
-  await ngo.getByRole('button', { name: bn.order.markPickedUp }).click()
-  await status(ngo, 'picked_up')
+  const code = await ngo
+    .getByText(bn.order.handoverCode, { exact: true })
+    .locator('xpath=following-sibling::p[1]')
+    .innerText()
+  await rest.reload()
+  await rest.getByLabel(bn.order.enterCode).fill(code)
+  await rest.getByRole('button', { name: bn.order.markPickedUp }).click()
+  await status(rest, 'picked_up')
+
+  await ngo.reload()
   await ngo.getByRole('button', { name: bn.order.confirmReceived }).click()
   await status(ngo, 'completed')
+
+  // Rating (T4)
+  await ngo.getByRole('radio', { name: bn.rating.starsN.replace('{{n}}', '5') }).check({ force: true })
+  await ngo.getByRole('button', { name: bn.rating.submit }).click()
+  await expect(ngo.getByText(bn.rating.given.split(':')[0])).toBeVisible()
 })

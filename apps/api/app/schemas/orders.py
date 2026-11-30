@@ -86,6 +86,21 @@ class PhotoUploadIn(BaseModel):
     size: int = Field(gt=0, le=MAX_PHOTO_BYTES)  # signed into the PUT, checked on receive
 
 
+class PickupIn(BaseModel):
+    code: str | None = Field(default=None, max_length=8)  # handover code; required of the donor
+
+
+# Recipient rates donor / donor rates recipient (PLAN T1).
+DONOR_TAGS = {"as_described", "good_packaging", "on_time", "quality_issue"}
+RECIPIENT_TAGS = {"on_time", "polite", "no_show"}
+
+
+class RatingIn(BaseModel):
+    stars: int = Field(ge=1, le=5)
+    tags: list[str] = Field(default_factory=list, max_length=4)
+    comment: str | None = Field(default=None, max_length=300)
+
+
 class NoShowIn(BaseModel):
     party: Party  # who failed the pickup
 
@@ -109,6 +124,8 @@ class OrderOut(BaseModel):
     donor_name_bn: str
     recipient_org_id: uuid.UUID
     recipient_name_bn: str
+    recipient_trust_score: float | None
+    recipient_ratings_count: int
     group_id: uuid.UUID | None
     side: Side  # the caller's role in this order
     status: OrderStatus
@@ -133,6 +150,7 @@ class OrderOut(BaseModel):
     cancel_reason: str | None
     cancelled_by: uuid.UUID | None
     resolution_note: str | None
+    handover_code: str | None  # the recipient's side only
     created_at: datetime
 
 
@@ -150,6 +168,8 @@ class OrderDetailOut(OrderOut):
     recipient_contact: Contact | None
     receipt_photo_url: str | None
     events: list[OrderEventOut]  # oldest first
+    my_rating: int | None  # stars the caller's org gave
+    can_rate: bool
 
 
 class MessageOut(BaseModel):

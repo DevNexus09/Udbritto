@@ -2,6 +2,7 @@
 The cursor is the last row's (created_at, id), so inserts between pages never shift or repeat."""
 
 import base64
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -27,8 +28,8 @@ def page_params(
     return PageParams(cursor=cursor, limit=limit)
 
 
-def _encode(row: Any) -> str:
-    return base64.urlsafe_b64encode(f"{row.created_at.isoformat()}|{row.id}".encode()).decode()
+def _encode(at: datetime, id_: Any) -> str:
+    return base64.urlsafe_b64encode(f"{at.isoformat()}|{id_}".encode()).decode()
 
 
 def _decode(cursor: str, model: Any) -> tuple[datetime, Any]:
@@ -39,15 +40,34 @@ def _decode(cursor: str, model: Any) -> tuple[datetime, Any]:
         raise HTTPException(400, "cursor_invalid") from None
 
 
-async def paginate(db: AsyncSession, stmt: Select[Any], model: Any, p: PageParams) -> Page[Any]:
-    """`stmt` selects `model` rows (with any filters); `model` needs created_at and id columns."""
+def _apply(stmt: Any, model: Any, p: PageParams, at: str) -> Any:
+    col = getattr(model, at)
     if p.cursor:
-        stmt = stmt.where(tuple_(model.created_at, model.id) < tuple_(*_decode(p.cursor, model)))
-    stmt = stmt.order_by(model.created_at.desc(), model.id.desc()).limit(p.limit + 1)
-    rows = list((await db.scalars(stmt)).all())
+        stmt = stmt.where(tuple_(col, model.id) < tuple_(*_decode(p.cursor, model)))
+    return stmt.order_by(col.desc(), model.id.desc()).limit(p.limit + 1)
+
+
+def _page(rows: list[Any], p: PageParams, key: Callable[[Any], Any], at: str) -> Page[Any]:
     more = len(rows) > p.limit
     rows = rows[: p.limit]
-    return Page(items=rows, next_cursor=_encode(rows[-1]) if more else None)
+    last = key(rows[-1]) if more else None
+    return Page(items=rows, next_cursor=_encode(getattr(last, at), last.id) if last else None)
+
+
+async def paginate(
+    db: AsyncSession, stmt: Select[Any], model: Any, p: PageParams, at: str = "created_at"
+) -> Page[Any]:
+    """`stmt` selects `model` rows (with any filters); `model` needs `at` and id columns."""
+    rows = list((await db.scalars(_apply(stmt, model, p, at))).all())
+    return _page(rows, p, lambda r: r, at)
+
+
+async def paginate_rows(
+    db: AsyncSession, stmt: Any, model: Any, p: PageParams, at: str = "created_at"
+) -> Page[Any]:
+    """Like `paginate` for a multi-entity select whose first entity is `model`; items are rows."""
+    rows = list((await db.execute(_apply(stmt, model, p, at))).all())
+    return _page(rows, p, lambda r: r[0], at)
 
 
 def offset_of(p: PageParams) -> int:

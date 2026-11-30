@@ -44,8 +44,25 @@ export type Org = Required<OrgIn> & {
   contact_phone_alt: string | null
   verification_status: OrgStatus
   review_note: string | null
+  trust_score: number | null
+  ratings_count: number
+  request_blocked_until: string | null // repeated no-shows: no new requests until then
   created_at: string
 }
+export type Trust = {
+  trust_score: number | null
+  ratings_count: number
+  completion_rate: number | null // last 90 days
+  no_shows_30d: number
+  top_tags: RatingTag[]
+  // Admins and the rated org only; anonymised.
+  comments: { stars: number; tags: RatingTag[]; comment: string | null; created_at: string }[] | null
+}
+// Recipient rating a donor / donor rating a recipient (server: app/schemas/orders.py).
+export const DONOR_TAGS = ['as_described', 'good_packaging', 'on_time', 'quality_issue'] as const
+export const RECIPIENT_TAGS = ['on_time', 'polite', 'no_show'] as const
+export type RatingTag = (typeof DONOR_TAGS)[number] | (typeof RECIPIENT_TAGS)[number]
+export type RatingIn = { stars: number; tags: RatingTag[]; comment: string | null }
 export type Doc = {
   id: number
   kind: DocKind
@@ -58,10 +75,47 @@ export type Me = {
   docs: Doc[]
   is_admin: boolean
 }
+export type Member = {
+  id: string
+  first_name: string
+  last_name: string
+  username: string
+  role: string | null
+  phone: string | null
+}
 export type AdminOrg = {
   org: Org
   docs: (Doc & { url: string })[]
+  trust: Trust
+  members: Member[] // each view is audited server-side
 }
+export type AdminUser = {
+  id: string
+  first_name: string
+  last_name: string
+  username: string
+  email: string
+  email_verified_at: string | null
+  phone: string | null
+  is_admin: boolean
+  org_id: string | null
+  org_name_bn: string | null
+  role: string | null
+  suspended_at: string | null
+  suspend_reason: string | null
+  deleted_at: string | null
+  created_at: string
+}
+export type AuditEntry = {
+  id: number
+  actor_id: string | null
+  actor_username: string | null
+  action: string
+  entity_id: string
+  detail: Record<string, unknown>
+  at: string
+}
+export type AuditFilter = { actor?: string; entity?: string; action?: string; from?: string; to?: string }
 export type ReviewAction = 'approve' | 'reject' | 'suspend'
 
 export const KINDS = ['cooked_meal', 'ingredient'] as const
@@ -143,7 +197,13 @@ export type AiDraft = {
 export const MODES = ['rickshaw', 'cng', 'bike', 'van'] as const
 export type Mode = (typeof MODES)[number]
 export type Estimate = { mode: Mode; minutes: number; cost: number } // cost: round trip, taka
-type OrgInfo = { org_name_bn: string; org_type: OrgType; zone: string | null }
+type OrgInfo = {
+  org_name_bn: string
+  org_type: OrgType
+  zone: string | null
+  org_trust_score: number | null
+  org_ratings_count: number
+}
 export type BrowseListing = Listing &
   OrgInfo & {
     lat: number // blurred ~300 m
@@ -269,6 +329,8 @@ export type Order = {
   donor_name_bn: string
   recipient_org_id: string
   recipient_name_bn: string
+  recipient_trust_score: number | null
+  recipient_ratings_count: number
   group_id: string | null // shared by the parts of a split pickup
   need_id: string | null // the recipient's need this order was placed for
   side: 'donor' | 'recipient' | 'admin'
@@ -294,6 +356,7 @@ export type Order = {
   cancel_reason: string | null
   cancelled_by: string | null
   resolution_note: string | null
+  handover_code: string | null // recipient only: the rider shows it to the donor at pickup
   created_at: string
 }
 export type OrderEvent = {
@@ -308,6 +371,8 @@ export type OrderDetail = Order & {
   recipient_contact: Contact | null
   receipt_photo_url: string | null
   events: OrderEvent[] // oldest first
+  my_rating: number | null // stars the caller's org gave
+  can_rate: boolean
 }
 export type TransportIn = {
   mode: DeliveryMode
@@ -337,6 +402,8 @@ export const NOTIFICATION_TYPES = [
   'order_expired',
   'order_no_show',
   'order_message',
+  'rating_request',
+  'listing_removed',
   'deadline_soon',
   'need_match',
   'need_fulfilled',
@@ -398,6 +465,9 @@ export type Metrics = {
   ai_edited: number
   ai_edit_rate: number | null
   repeat_no_shows: { org_id: string; name_bn: string; no_shows: number }[]
+  ratings: number // given in the period
+  avg_stars: number | null
+  blocked_orgs: number // request-blocked now for repeated no-shows
 }
 
 export class ApiError extends Error {
@@ -555,6 +625,11 @@ function post<T>(path: string, body?: unknown, method = 'POST', key?: string): P
 
 const paged = (path: string, cursor?: string | null) =>
   cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path
+/** `path?a=1&b=2`, leaving out empty values. */
+const query = (path: string, params: Record<string, string | null | undefined>) => {
+  const qs = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1]))
+  return qs.size ? `${path}?${qs}` : path
+}
 
 async function putToR2(url: string, body: Blob): Promise<void> {
   const res = await fetch(url, {
@@ -627,9 +702,24 @@ export const api = {
     await post<Doc>(`/orgs/me/docs/${doc.id}/confirm`) // the API checks the stored file
   },
 
-  adminOrgs: (status: OrgStatus, signal?: AbortSignal) =>
-    request<Org[]>(`/admin/orgs?status=${status}`, { signal }),
+  adminOrgs: (status: OrgStatus | 'all', q: string, cursor?: string | null) =>
+    request<Page<Org>>(query('/admin/orgs', { status, q, cursor })),
+  adminUsers: (q: string, cursor?: string | null) =>
+    request<Page<AdminUser>>(query('/admin/users', { q, cursor })),
+  adminSuspendUser: (id: string, reason: string) =>
+    post<AdminUser>(`/admin/users/${id}/suspend`, { reason }),
+  adminUnsuspendUser: (id: string) => post<AdminUser>(`/admin/users/${id}/unsuspend`),
+  adminResetPassword: (id: string) => post<void>(`/admin/users/${id}/password-reset`),
+  adminSetAdmin: (id: string, is_admin: boolean) =>
+    post<void>(`/admin/users/${id}/admin`, { is_admin }),
+  adminAudit: (f: AuditFilter, cursor?: string | null) =>
+    request<Page<AuditEntry>>(query('/admin/audit', { ...f, cursor })),
+  adminTakedown: (id: string, reason: string) =>
+    post<Listing>(`/admin/listings/${id}/takedown`, { reason }),
+  adminCancelOrder: (id: string, reason: string) =>
+    post<OrderDetail>(`/admin/orders/${id}/cancel`, { reason }),
   adminOrg: (id: string) => request<AdminOrg>(`/admin/orgs/${id}`),
+  adminUnblockOrg: (id: string) => post<Org>(`/admin/orgs/${id}/unblock`),
   review: (id: string, action: ReviewAction, note: string) =>
     post<Org>(`/admin/orgs/${id}/review`, { action, note: note || null }),
 
@@ -686,7 +776,9 @@ export const api = {
   acceptTransport: (id: string, version: number) =>
     post<OrderDetail>(`/orders/${id}/transport/accept`, { version }),
   markReady: (id: string) => post<OrderDetail>(`/orders/${id}/ready`),
-  markPickedUp: (id: string) => post<OrderDetail>(`/orders/${id}/picked-up`),
+  markPickedUp: (id: string, code?: string) =>
+    post<OrderDetail>(`/orders/${id}/picked-up`, code ? { code } : undefined),
+  rateOrder: (id: string, body: RatingIn) => post<OrderDetail>(`/orders/${id}/rating`, body),
   setNoShow: (id: string, party: 'donor' | 'recipient') =>
     post<OrderDetail>(`/orders/${id}/no-show`, { party }),
   async receive(
@@ -743,8 +835,8 @@ export const api = {
     }
   },
 
-  adminOrders: (status: OrderStatus, signal?: AbortSignal) =>
-    request<Order[]>(`/admin/orders?status=${status}`, { signal }),
+  adminOrders: (status: OrderStatus, cursor?: string | null) =>
+    request<Page<Order>>(query('/admin/orders', { status, cursor })),
   resolveOrder: (id: string, note: string, billable_qty: number | null) =>
     post<OrderDetail>(`/admin/orders/${id}/resolve`, { note, billable_qty }),
 

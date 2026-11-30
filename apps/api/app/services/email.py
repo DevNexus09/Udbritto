@@ -1,7 +1,10 @@
 """Transactional email (password reset, email verification, invoices). `console` logs the
-rendered message (dev/test); `resend` sends it over Resend's HTTPS API."""
+rendered message (dev/test); `resend` sends it over Resend's HTTPS API; `smtp` over SMTP."""
 
+import asyncio
 import logging
+import smtplib
+from email.message import EmailMessage
 from typing import Any, Literal
 
 import httpx
@@ -59,6 +62,12 @@ async def send_email(to: str, template: str, params: dict[str, Any], lang: Lang 
     if s.email_backend == "console":
         log.warning("Email to %s: %s\n%s", to, subject, body)
         return
+    if s.email_backend == "smtp":
+        msg = EmailMessage()
+        msg["From"], msg["To"], msg["Subject"] = s.smtp_from or s.email_from, to, subject
+        msg.set_content(body)
+        await asyncio.to_thread(_send_smtp, msg)
+        return
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.post(
             "https://api.resend.com/emails",
@@ -66,3 +75,14 @@ async def send_email(to: str, template: str, params: dict[str, Any], lang: Lang 
             json={"from": s.email_from, "to": [to], "subject": subject, "text": body},
         )
         r.raise_for_status()
+
+
+def _send_smtp(msg: EmailMessage) -> None:
+    s = get_settings()
+    smtp_cls = smtplib.SMTP_SSL if s.smtp_security == "ssl" else smtplib.SMTP
+    with smtp_cls(s.smtp_host, s.smtp_port, timeout=10) as c:
+        if s.smtp_security == "starttls":
+            c.starttls()
+        if s.smtp_user:
+            c.login(s.smtp_user, s.smtp_password)
+        c.send_message(msg)

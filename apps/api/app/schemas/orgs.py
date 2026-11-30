@@ -40,7 +40,30 @@ class OrgOut(BaseModel):
     contact_phone_alt: str | None
     verification_status: OrgStatus
     review_note: str | None
+    trust_score: float | None
+    ratings_count: int
+    request_blocked_until: datetime | None
     created_at: datetime
+
+
+class RatingCommentOut(BaseModel):
+    """Anonymised: no rater shown."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    stars: int
+    tags: list[str]
+    comment: str | None
+    created_at: datetime
+
+
+class TrustOut(BaseModel):
+    trust_score: float | None
+    ratings_count: int
+    completion_rate: float | None  # last 90 days
+    no_shows_30d: int
+    top_tags: list[str]
+    comments: list[RatingCommentOut] | None  # admins and the rated org only
 
 
 class DocIn(BaseModel):
@@ -74,9 +97,22 @@ class AdminDocOut(DocOut):
     url: str
 
 
+class MemberOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    first_name: str
+    last_name: str
+    username: str
+    role: str | None
+    phone: str | None
+
+
 class AdminOrgOut(BaseModel):
     org: OrgOut
     docs: list[AdminDocOut]
+    trust: TrustOut
+    members: list[MemberOut]  # each view is audited (PLAN AD4): it shows personal phones
 
 
 class ReviewIn(BaseModel):

@@ -6,7 +6,9 @@ requested → accepted → transport_agreed → ready_for_pickup → picked_up �
 The order-lifecycle job adds: requested → expired, accepted… → no_show, picked_up → completed.
 """
 
+import secrets
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, get_args
@@ -21,10 +23,22 @@ from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user, is_admin, trading_org
 from app.idempotency import idempotency_key, remember, replay
-from app.models import Listing, Need, Notification, Order, OrderEvent, OrderMessage, Org, User
+from app.models import (
+    Listing,
+    Need,
+    Notification,
+    Order,
+    OrderEvent,
+    OrderMessage,
+    Org,
+    Rating,
+    User,
+)
 from app.qty import check_qty, to_step
 from app.schemas.listings import MAX_PHOTO_BYTES, PhotoContentType
 from app.schemas.orders import (
+    DONOR_TAGS,
+    RECIPIENT_TAGS,
     AcceptIn,
     Contact,
     DeclineIn,
@@ -39,6 +53,8 @@ from app.schemas.orders import (
     Party,
     PhotoUploadIn,
     PhotoUploadOut,
+    PickupIn,
+    RatingIn,
     ReasonIn,
     ReceiveIn,
     Side,
@@ -51,6 +67,7 @@ from app.services.needs import sync_need
 from app.services.notify import enqueue, send_queued
 from app.services.orders import LIVE, release, tell, transition
 from app.services.storage import confirm, presign_doc_upload, presign_doc_view
+from app.services.trust import recompute
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -78,6 +95,9 @@ def base_out(
         "donor_org_id": donor.id,
         "donor_name_bn": donor.name_bn,
         "recipient_name_bn": recipient.name_bn,
+        "recipient_trust_score": recipient.trust_score,
+        "recipient_ratings_count": recipient.ratings_count,
+        "handover_code": order.handover_code if side == "recipient" else None,
         "side": side,
     }
 
@@ -101,16 +121,36 @@ async def detail(db: AsyncSession, order: Order, side: Side) -> OrderDetailOut:
     donor = await _get(db, Org, listing.org_id)
     recipient = await _get(db, Org, order.recipient_org_id)
     reveal = side == "admin" or order.status in LIVE  # closed orders hide phones and pins
-    events = await db.scalars(
-        select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.id)
+    events = (
+        await db.scalars(
+            select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.id)
+        )
+    ).all()
+    rater = donor.id if side == "donor" else recipient.id if side == "recipient" else None
+    mine = await db.scalar(
+        select(Rating.stars).where(Rating.order_id == order.id, Rating.rater_org_id == rater)
     )
     return OrderDetailOut(
         **base_out(order, listing, donor, recipient, side),
         donor_contact=_contact(donor) if reveal else None,
         recipient_contact=_contact(recipient) if reveal else None,
         receipt_photo_url=presign_doc_view(order.receipt_photo) if order.receipt_photo else None,
-        events=[OrderEventOut.model_validate(e) for e in events.all()],
+        events=[OrderEventOut.model_validate(e) for e in events],
+        my_rating=mine,
+        can_rate=rater is not None and mine is None and _rating_open(order, events),
     )
+
+
+RATEABLE = {"completed", "resolved", "no_show"}
+RATING_WINDOW = timedelta(days=7)
+
+
+def _rating_open(order: Order, events: Sequence[OrderEvent]) -> bool:
+    """Rateable within 7 days of the order ending."""
+    if order.status not in RATEABLE:
+        return False
+    ended = max((e.at for e in events if e.to_status == order.status), default=None)
+    return ended is not None and _now() - ended <= RATING_WINDOW
 
 
 async def _side(db: AsyncSession, order: Order, org_id: uuid.UUID | None) -> Party | None:
@@ -171,6 +211,8 @@ async def _claim(
     listing, donor = row
     if donor.id == org.id:
         raise HTTPException(422, "own_listing")
+    if org.request_blocked_until and org.request_blocked_until > _now():
+        raise HTTPException(403, "requests_blocked")  # repeated no-shows (PLAN T3)
     if listing.kind == "cooked_meal" and org.type == "restaurant":
         raise HTTPException(403, "not_eligible")  # cooked meals go to NGOs/kitchens only
     check_qty(listing.unit, body.qty)
@@ -319,6 +361,7 @@ async def accept(
         )
     order.qty_accepted = body.qty
     order.accepted_at = _now()
+    order.handover_code = f"{secrets.randbelow(10_000):04d}"
     await transition(db, order, "accepted", side, user.id, {"qty": str(body.qty)})
     await _fulfilled(db, await sync_need(db, order.need_id))
     await db.commit()
@@ -433,15 +476,29 @@ async def ready(
     return await detail(db, order, side)
 
 
+HANDOVER_TRIES = 5
+
+
 @router.post("/{order_id}/picked-up")
 async def picked_up(
     order_id: uuid.UUID,
+    body: PickupIn | None = None,
     org: Org = Depends(trading_org),
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
+    """The recipient confirms pickup directly; the donor needs the code the rider shows."""
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"donor", "recipient"}, {"ready_for_pickup"})
+    if side == "donor" and order.handover_code:  # orders accepted before R8 have none
+        if order.handover_attempts >= HANDOVER_TRIES:
+            raise HTTPException(423, "handover_locked")
+        code = body.code if body else None
+        # compare_digest raises on non-ASCII str (e.g. Bangla digits): reject those first.
+        if not code or not code.isascii() or not secrets.compare_digest(code, order.handover_code):
+            order.handover_attempts += 1
+            await db.commit()
+            raise HTTPException(400, "handover_code_invalid")
     order.picked_up_at = _now()
     await transition(db, order, "picked_up", side, user.id)
     await db.commit()
@@ -531,7 +588,50 @@ async def set_no_show(
             )
         )
         order.no_show_by = body.party
+        now = _now()
+        await recompute(db, order.recipient_org_id, now, block=body.party == "recipient")
+        await recompute(db, org.id, now)
         await db.commit()
+    return await detail(db, order, side)
+
+
+@router.post("/{order_id}/rating", status_code=201)
+async def rate(
+    order_id: uuid.UUID,
+    body: RatingIn,
+    org: Org = Depends(trading_org),
+    db: AsyncSession = Depends(get_session),
+) -> OrderDetailOut:
+    """One rating per side, within 7 days of the order ending (PLAN T2)."""
+    order, side = await _load(db, order_id, org.id)
+    if order.status not in RATEABLE:
+        raise HTTPException(409, "invalid_transition")
+    events = (await db.scalars(select(OrderEvent).where(OrderEvent.order_id == order.id))).all()
+    if not _rating_open(order, events):
+        raise HTTPException(409, "rating_window_closed")
+    if not set(body.tags) <= (RECIPIENT_TAGS if side == "donor" else DONOR_TAGS):
+        raise HTTPException(422, "invalid_tag")
+    done = await db.scalar(
+        select(Rating.id).where(Rating.order_id == order.id, Rating.rater_org_id == org.id)
+    )
+    if done is not None:  # the order row lock serialises two raters from the same org
+        raise HTTPException(409, "already_rated")
+    ratee = order.recipient_org_id
+    if side == "recipient":
+        ratee = (await _get(db, Listing, order.listing_id)).org_id
+    db.add(
+        Rating(
+            order_id=order.id,
+            rater_org_id=org.id,
+            ratee_org_id=ratee,
+            stars=body.stars,
+            tags=sorted(set(body.tags)),
+            comment=body.comment,
+        )
+    )
+    await db.flush()
+    await recompute(db, ratee, _now())
+    await db.commit()
     return await detail(db, order, side)
 
 

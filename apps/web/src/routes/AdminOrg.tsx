@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useParams } from 'react-router'
 import { api, ApiError, type AdminOrg as AdminOrgData, type ReviewAction } from '../api/client'
 import { useAuth } from '../auth'
-import { digits } from '../i18n'
+import { TrustBadge } from '../components/TrustBadge'
+import { digits, fmtTime, pct } from '../i18n'
 import { errorBox, input } from '../ui'
 
 // Mirrors the server's TRANSITIONS; the server is the one that enforces it.
@@ -28,8 +29,23 @@ export function AdminOrg() {
   }, [id])
   useEffect(load, [load])
 
+  async function unblock() {
+    if (!window.confirm(t('trust.confirmUnblock'))) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.adminUnblockOrg(id)
+      load()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.code : 'unknown')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function act(action: ReviewAction) {
     if (action !== 'approve' && !note.trim()) return setError('note_required')
+    if (action !== 'approve' && !window.confirm(t(`admin.confirm_${action}`))) return
     setBusy(true)
     setError(null)
     try {
@@ -58,6 +74,7 @@ export function AdminOrg() {
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
         </p>
       )}
+      {!data && !error && <p className="text-gray-500">{t('loading')}</p>}
       {org && data && (
         <>
           <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{org.name_bn}</h2>
@@ -103,6 +120,59 @@ export function AdminOrg() {
           >
             {t('admin.viewMap')}
           </a>
+
+          <h3 className="font-semibold">{t('trust.label')}</h3>
+          <div className="space-y-1 text-sm text-gray-700">
+            <p>
+              <TrustBadge score={data.trust.trust_score} count={data.trust.ratings_count} />{' '}
+              {t('trust.completion', { pct: pct(data.trust.completion_rate) })}{' '}
+              · {t('trust.noShows', { n: digits(String(data.trust.no_shows_30d)) })}
+            </p>
+            {data.trust.top_tags.length > 0 && (
+              <p>{data.trust.top_tags.map((g) => t(`rating.tag.${g}`)).join(', ')}</p>
+            )}
+            {org.request_blocked_until && (
+              <p className="text-red-800">
+                {t('trust.blockedUntil', { time: fmtTime(org.request_blocked_until) })}{' '}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void unblock()}
+                  className="font-medium underline"
+                >
+                  {t('trust.unblock')}
+                </button>
+              </p>
+            )}
+            {data.trust.comments && data.trust.comments.length > 0 && (
+              <ul className="space-y-1">
+                {data.trust.comments
+                  .filter((c) => c.comment)
+                  .map((c, i) => (
+                    <li key={i}>
+                      {digits(`★${c.stars}`)} · {c.comment}{' '}
+                      <span className="text-gray-500">{fmtTime(c.created_at)}</span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+
+          <h3 className="font-semibold">{t('admin.members')}</h3>
+          <p className="text-xs text-gray-500">{t('admin.membersAudited')}</p>
+          <ul className="space-y-1 text-sm">
+            {data.members.map((m) => (
+              <li key={m.id}>
+                {m.first_name} {m.last_name} ·{' '}
+@{m.username}
+                {m.role && ` · ${t(`role.${m.role}`, { defaultValue: m.role })}`}
+                {m.phone && ` · ${digits(m.phone)}`}
+              </li>
+            ))}
+          </ul>
+          <Link to={`/admin/audit?entity=${org.id}`} className="text-sm underline">
+            {t('audit.title')}
+          </Link>
 
           <h3 className="font-semibold">{t('admin.docs')}</h3>
           {data.docs.length === 0 && <p className="text-gray-500">{t('admin.noDocs')}</p>}

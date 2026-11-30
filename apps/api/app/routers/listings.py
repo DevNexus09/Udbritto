@@ -29,7 +29,7 @@ from app.schemas.listings import (
 from app.services.effects import after_commit
 from app.services.needs import sync_need
 from app.services.notify import alert_needs, notify, send_queued
-from app.services.orders import transition
+from app.services.orders import Actor, transition
 from app.services.safety_rules import (
     BASE,
     STORAGE_FOR_KIND,
@@ -241,6 +241,37 @@ async def edit_listing(
     return _out(listing, now)
 
 
+async def close_listing(
+    db: AsyncSession,
+    listing: Listing,
+    statuses: tuple[str, ...],
+    reason: str,
+    actor: Actor,
+    user_id: uuid.UUID,
+    by_org: uuid.UUID | None,
+) -> list[Order]:
+    """Withdraw `listing` and cancel its orders in `statuses` (the caller holds the listing lock
+    and commits). Used by the owner's withdraw and an admin takedown."""
+    orders = list(
+        (
+            await db.scalars(
+                select(Order)
+                .where(Order.listing_id == listing.id, Order.status.in_(statuses))
+                .order_by(Order.id)
+                .with_for_update()
+            )
+        ).all()
+    )
+    for o in orders:  # the listing is withdrawn, so its qty_remaining needn't get them back
+        o.cancel_reason = reason
+        o.cancelled_by = by_org
+        await transition(db, o, "cancelled", actor, user_id, {"reason": reason})
+    listing.status = "withdrawn"
+    for need_id in {o.need_id for o in orders}:
+        await sync_need(db, need_id)
+    return orders
+
+
 @router.post("/{listing_id}/withdraw")
 async def withdraw_listing(
     listing_id: uuid.UUID,
@@ -257,23 +288,8 @@ async def withdraw_listing(
         waiting = select(Order.id).where(Order.listing_id == listing.id, Order.status.in_(WAITING))
         if await db.scalar(waiting.limit(1)) is not None:
             raise HTTPException(409, "listing_has_active_orders")
-    orders = list(
-        (
-            await db.scalars(
-                select(Order)
-                .where(Order.listing_id == listing.id, Order.status.in_(statuses))
-                .order_by(Order.id)
-                .with_for_update()
-            )
-        ).all()
-    )
-    for o in orders:  # the listing is withdrawn, so its qty_remaining needn't get them back
-        o.cancel_reason = body.reason or "listing_withdrawn"
-        o.cancelled_by = org.id
-        await transition(db, o, "cancelled", "donor", user.id, {"reason": o.cancel_reason})
-    listing.status = "withdrawn"
-    for need_id in {o.need_id for o in orders}:
-        await sync_need(db, need_id)
+    reason = body.reason or "listing_withdrawn"
+    orders = await close_listing(db, listing, statuses, reason, "donor", user.id, org.id)
     detail = {"force": body.force, "cancelled": [str(o.id) for o in orders]}
     db.add(
         AuditLog(
@@ -333,6 +349,8 @@ async def browse(
                 org_name_bn=org.name_bn,
                 org_type=org.type,
                 zone=org.zone,
+                org_trust_score=org.trust_score,
+                org_ratings_count=org.ratings_count,
                 lat=blur(org.lat),
                 lng=blur(org.lng),
                 distance_km=None if d is None else round(d, 1),

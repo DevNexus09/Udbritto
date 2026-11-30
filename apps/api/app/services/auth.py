@@ -114,6 +114,9 @@ async def authenticate(db: AsyncSession, login: str, password: str) -> User:
         await db.commit()
         raise AuthError("invalid_credentials", 401)
 
+    if user.suspended_at is not None:  # only after the password: no probing who is suspended
+        await db.rollback()
+        raise AuthError("account_suspended", 403)
     user.failed_logins, user.locked_until = 0, None
     if _hasher.check_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
@@ -210,6 +213,11 @@ async def forgot_password(db: AsyncSession, email: str) -> None:
         await _send_link(db, user, "password_reset", "password_reset", "reset", PASSWORD_RESET_TTL)
     except AuthError:
         pass  # over the hourly limit: stay silent, the earlier link still works
+
+
+async def send_password_reset(db: AsyncSession, user: User) -> None:
+    """Admin-triggered reset link (PLAN AD1). Raises 429 past the hourly limit."""
+    await _send_link(db, user, "password_reset", "password_reset", "reset", PASSWORD_RESET_TTL)
 
 
 def _set_password(user: User, password: str) -> None:

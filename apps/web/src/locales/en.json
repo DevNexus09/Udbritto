@@ -104,7 +104,15 @@
       "too_long": "Too long",
       "too_small": "Too small",
       "too_large": "Too large"
-    }
+    },
+    "requests_blocked": "After repeated missed pickups your organisation cannot send new requests for a while. Contact an admin.",
+    "handover_code_invalid": "The code didn't match. Check the 4-digit code with the rider again.",
+    "handover_locked": "Too many wrong codes. The receiving organisation can still mark it picked up itself.",
+    "already_rated": "You have already rated this order",
+    "rating_window_closed": "The 7-day rating window has closed",
+    "invalid_tag": "That tag doesn't apply here",
+    "account_suspended": "This account is suspended. Contact an admin.",
+    "admin_target": "Admins can't be suspended. Remove the admin role first."
   },
   "nav": {
     "back": "← Back",
@@ -175,7 +183,14 @@
     "approve": "Approve",
     "reject": "Reject",
     "suspend": "Suspend",
-    "disputes": "Disputes"
+    "disputes": "Disputes",
+    "searchOrgs": "Search by name, phone or username",
+    "search": "Search",
+    "all": "All",
+    "members": "Members",
+    "membersAudited": "Viewing this list is written to the audit log (it shows personal phones)",
+    "confirm_reject": "Reject this application?",
+    "confirm_suspend": "Suspend this organisation? Its pending requests will be cancelled."
   },
   "listing": {
     "mine": "My offers",
@@ -385,7 +400,15 @@
     "confirmDecline": "Decline this request?",
     "confirmReady": "Is the food ready for pickup?",
     "confirmPickedUp": "Has the food been picked up?",
-    "confirmCancel": "Cancel this order? This cannot be undone."
+    "confirmCancel": "Cancel this order? This cannot be undone.",
+    "handoverCode": "Handover code",
+    "handoverHelp": "The rider shows this code to the restaurant at pickup. Do not share it with anyone else.",
+    "enterCode": "4-digit code from the rider",
+    "moderation": "Admin actions",
+    "adminCancel": "Cancel this order (both sides are told)",
+    "confirmAdminCancel": "Cancel this order as admin? This cannot be undone.",
+    "takedown": "Take the whole offer down",
+    "takedownReason": "Why take this offer down? The restaurant sees this reason; every order not yet picked up is cancelled."
   },
   "match": {
     "show": "Show matching offers",
@@ -450,7 +473,9 @@
       "order_expired": "Request expired",
       "order_no_show": "Not picked up",
       "order_message": "New message",
-      "invoice_ready": "Monthly invoice"
+      "invoice_ready": "Monthly invoice",
+      "rating_request": "Rating requests",
+      "listing_removed": "Offers removed"
     },
     "emailFallback": "Email me urgent updates when push is off"
   },
@@ -508,7 +533,10 @@
     "aiEditRate": "AI drafts edited",
     "aiDrafts": "of {{n}} AI drafts",
     "goal": "goal {{v}}",
-    "repeatNoShows": "Repeated no-shows"
+    "repeatNoShows": "Repeated no-shows",
+    "avgStars": "Average rating",
+    "ratings": "{{n}} ratings",
+    "blockedOrgs": "Orgs blocked from requesting"
   },
   "account": {
     "title": "My account",
@@ -603,5 +631,68 @@
     "ready": "New version — reload",
     "reload": "Reload",
     "later": "Later"
+  },
+  "trust": {
+    "label": "Trust",
+    "new": "New",
+    "completion": "Completion {{pct}}",
+    "noShows": "No-shows (30 days) {{n}}",
+    "blockedUntil": "New requests blocked until {{time}}",
+    "unblock": "Lift block",
+    "confirmUnblock": "Lift this organisation's request block?"
+  },
+  "rating": {
+    "title": "Rate {{org}}",
+    "stars": "Stars",
+    "starsN": "{{n}} stars",
+    "tags": "How did it go",
+    "comment": "Comment (optional; only admins and they see it, without your name)",
+    "submit": "Send rating",
+    "given": "Your rating: {{stars}} ★",
+    "tag": {
+      "as_described": "As described",
+      "good_packaging": "Good packaging",
+      "on_time": "On time",
+      "quality_issue": "Quality issue",
+      "polite": "Polite",
+      "no_show": "Didn't show"
+    }
+  },
+  "adminUsers": {
+    "title": "Users",
+    "search": "Name, username, email or phone",
+    "admin": "Admin",
+    "deleted": "Account deleted",
+    "suspendedSince": "Suspended since {{time}}: {{reason}}",
+    "suspend": "Suspend",
+    "unsuspend": "Lift suspension",
+    "reset": "Send password reset link",
+    "promote": "Make admin",
+    "demote": "Remove admin",
+    "suspendReason": "Why suspend @{{name}}? (They will not be able to log in)",
+    "confirmUnsuspend": "Lift @{{name}}'s suspension?",
+    "confirmReset": "Email @{{name}} a password reset link?",
+    "confirmPromote": "Make @{{name}} an admin? They will see every organisation and order.",
+    "confirmDemote": "Remove @{{name}}'s admin role?",
+    "suspended": "@{{name}} suspended",
+    "unsuspended": "@{{name}}'s suspension lifted",
+    "resetSent": "Reset link sent to @{{name}}",
+    "roleChanged": "@{{name}}'s role changed"
+  },
+  "audit": {
+    "title": "Audit log",
+    "action": "Action (prefix, e.g. org.)",
+    "entity": "ID",
+    "actor": "Done by (user ID)",
+    "from": "From",
+    "to": "To",
+    "clear": "Clear",
+    "at": "When",
+    "detail": "Detail",
+    "system": "System"
+  },
+  "role": {
+    "manager": "Manager",
+    "staff": "Staff"
   }
 }

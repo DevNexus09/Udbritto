@@ -87,9 +87,16 @@ async def test_jobs_record_runs_and_health(
             "order-lifecycle": "stale",
             "notify-drain": "stale",
             "monthly-invoices": "stale",
+            "trust-scores": "stale",
         },
     )
-    for name in ("orphan-photos", "order-lifecycle", "notify-drain", "monthly-invoices"):
+    for name in (
+        "orphan-photos",
+        "order-lifecycle",
+        "notify-drain",
+        "monthly-invoices",
+        "trust-scores",
+    ):
         now = datetime.now(UTC)
         db.add(JobRun(name=name, started_at=now, finished_at=now, ok=True))
     await db.commit()

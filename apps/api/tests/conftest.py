@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://localhost/udbritto_test")
 os.environ["ENV"] = "test"
+os.environ["EMAIL_BACKEND"] = "console"  # never send real mail from tests, whatever .env says
 
 import pytest
 from httpx import ASGITransport, AsyncClient

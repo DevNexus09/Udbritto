@@ -34,6 +34,8 @@ const Onboarding = page(() => import('./routes/Onboarding'), 'Onboarding')
 const Invoices = page(() => import('./routes/Invoices'), 'Invoices')
 const AdminInvoices = page(() => import('./routes/AdminInvoices'), 'AdminInvoices')
 const AdminMetrics = page(() => import('./routes/AdminMetrics'), 'AdminMetrics')
+const AdminUsers = page(() => import('./routes/AdminUsers'), 'AdminUsers')
+const AdminAudit = page(() => import('./routes/AdminAudit'), 'AdminAudit')
 const Impact = page(() => import('./routes/Impact'), 'Impact')
 const Account = page(() => import('./routes/Account'), 'Account')
 const Signup = page(() => import('./routes/Signup'), 'Signup')
@@ -118,6 +120,8 @@ function Shell() {
               <Route path="/terms" element={<Terms />} />
               <Route path="/admin/invoices" element={<AdminInvoices />} />
               <Route path="/admin/metrics" element={<AdminMetrics />} />
+              <Route path="/admin/users" element={<AdminUsers />} />
+              <Route path="/admin/audit" element={<AdminAudit />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

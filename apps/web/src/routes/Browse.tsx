@@ -16,6 +16,7 @@ import {
 } from '../api/client'
 import { useAuth } from '../auth'
 import { ListingCard } from '../components/ListingCard'
+import { TrustBadge } from '../components/TrustBadge'
 import { digits } from '../i18n'
 import { usePaged } from '../paged'
 import { errorBox, input, outlineBtn } from '../ui'
@@ -126,7 +127,8 @@ export function Browse() {
       <p className="text-sm text-gray-600">
         {l.org_name_bn}
         {l.zone && ` · ${l.zone}`}
-        {l.distance_km !== null && ` · ${t('browse.km', { km: digits(String(l.distance_km)) })}`}
+        {l.distance_km !== null && ` · ${t('browse.km', { km: digits(String(l.distance_km)) })}`}{' '}
+        <TrustBadge score={l.org_trust_score} count={l.org_ratings_count} />
       </p>
       {l.transport.length > 0 && (
         <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm" aria-label={t('browse.transport')}>
