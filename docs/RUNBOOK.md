@@ -19,12 +19,21 @@ Cloud Run (`udbritto-api`), on top of the README list:
 | `RATE_LIMIT_PER_MINUTE` | Per-IP ceiling on all routes, default 300 |
 | `CORS_ORIGINS` | Exactly the web origin. The API won't start in prod with `localhost` or `*` |
 | `EMAIL_BACKEND=resend`, `EMAIL_FROM`, `RESEND_API_KEY` | Password reset / verification / invoice emails. `console` is refused in prod |
+| `WEB_URL` | Web app origin used in email links (`https://app.udbritto.com`). Must be https in prod |
 
 The API refuses to start in prod (`check_prod` in `apps/api/app/config.py`) if a secret is shorter than 32 chars or contains `change-me`, or if `SENTRY_DSN`, `ANTHROPIC_API_KEY`, a real `PHOTOS_PUBLIC_URL`, or a key for at least one assistant route is missing.
 
 GitHub variables: `WEB_SENTRY_DSN` (web errors, optional), `BACKUP_ENABLED=true` once the backup secrets exist.
 
-**Cloud Scheduler:** `POST https://api.udbritto.com/api/internal/jobs/deadline-reminders` every 10 minutes, header `X-Job-Secret: <JOBS_SECRET>`. It sends 30-minute deadline reminders, purges assistant chats and notifications older than 30 days, and idempotency keys older than 24 hours. Staging gets the same job pointed at its own API.
+**Cloud Scheduler:** `POST https://api.udbritto.com/api/internal/jobs/deadline-reminders` every 10 minutes, header `X-Job-Secret: <JOBS_SECRET>`. It sends 30-minute deadline reminders, purges assistant chats and notifications older than 30 days, and idempotency keys older than 24 hours. A second job, `POST …/api/internal/jobs/orphan-photos` once a day (same header), deletes listing photos uploaded over 24 hours ago that no listing uses. Staging gets the same jobs pointed at its own API.
+
+**First admin:** signup never creates admins. With `DATABASE_URL` pointing at the target database (Neon direct URL), run from `apps/api`:
+
+```bash
+uv run python -m app.cli create-admin --username … --email … --first-name … --last-name …
+```
+
+It prompts for the password (same rules as signup) and creates a verified admin. That admin promotes or demotes others in-app (`POST /api/admin/users/{id}/admin`, audited); demoting the last admin is refused (`last_admin`).
 
 **Uptime:** UptimeRobot (free), every 5 minutes, alerts to the admin's phone/email:
 - `GET /api/health/ready` (API up and the database reachable).

@@ -19,8 +19,17 @@ function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
 }
 
+// "<user id> <endpoint>" last sent to the API from this browser, so syncPush can skip repeats.
+const SENT_KEY = 'push_sent'
+
+async function currentEndpoint(): Promise<string | undefined> {
+  if (!supported()) return undefined
+  const reg = await navigator.serviceWorker.getRegistration()
+  return (await reg?.pushManager.getSubscription())?.endpoint
+}
+
 /** Ask permission (if needed), subscribe this device and tell the API. Returns the new state. */
-export async function enablePush(): Promise<PushState> {
+export async function enablePush(userId: string): Promise<PushState> {
   if (!supported()) return 'unsupported'
   if ((await Notification.requestPermission()) !== 'granted') return pushState()
   const { vapid_public_key } = await api.pushConfig()
@@ -33,10 +42,21 @@ export async function enablePush(): Promise<PushState> {
       applicationServerKey: keyBytes(vapid_public_key),
     }))
   await api.subscribePush(sub.toJSON())
+  localStorage.setItem(SENT_KEY, `${userId} ${sub.endpoint}`)
   return 'on'
 }
 
-/** Re-send an existing subscription after login, so the device is bound to this user. */
-export async function syncPush(): Promise<void> {
-  if (supported() && Notification.permission === 'granted') await enablePush().catch(() => {})
+/** After login or a browser-side endpoint change, bind this device to the user. Only calls the
+ * API when the user or endpoint differs from what was last sent. */
+export async function syncPush(userId: string): Promise<void> {
+  if (!supported() || Notification.permission !== 'granted') return
+  const endpoint = await currentEndpoint()
+  if (endpoint && localStorage.getItem(SENT_KEY) === `${userId} ${endpoint}`) return
+  await enablePush(userId).catch(() => {})
+}
+
+/** The endpoint to drop server-side on logout; forgets the "sent" marker either way. */
+export async function forgetPush(): Promise<string | undefined> {
+  localStorage.removeItem(SENT_KEY)
+  return currentEndpoint().catch(() => undefined)
 }

@@ -51,9 +51,10 @@ async def db() -> AsyncIterator[AsyncSession]:
 
 
 @pytest.fixture(autouse=True)
-def _admin(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Every test file shares one admin phone; don't depend on a local .env's ADMIN_PHONES.
-    monkeypatch.setattr(get_settings(), "admin_phones", ["+8801900000000"])
+def _login_throttle() -> None:
+    from app.routers.auth import LOGIN_THROTTLE
+
+    LOGIN_THROTTLE.counts.clear()
 
 
 @pytest.fixture

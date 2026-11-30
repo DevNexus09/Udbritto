@@ -19,7 +19,13 @@ from app.services import storage
 
 
 async def _user(db: AsyncSession) -> User:
-    u = User(phone="+8801755555555")
+    u = User(
+        first_name="T",
+        last_name="U",
+        username="tester",
+        email="tester@example.com",
+        password_hash="!",
+    )
     db.add(u)
     await db.commit()
     return u
@@ -73,7 +79,20 @@ async def test_jobs_record_runs_and_health(
     run = (await db.scalars(select(JobRun))).one()
     assert (run.name, run.ok, run.detail) == ("deadline-reminders", True, {"reminded": 0})
     r = await client.get(health)
-    assert (r.status_code, r.json()) == (200, {"deadline-reminders": "ok"})
+    assert (r.status_code, r.json()) == (
+        503,
+        {"deadline-reminders": "ok", "orphan-photos": "stale"},
+    )
+    db.add(
+        JobRun(
+            name="orphan-photos",
+            started_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+            ok=True,
+        )
+    )
+    await db.commit()
+    assert (await client.get(health)).status_code == 200
     run.finished_at = datetime.now(UTC) - timedelta(minutes=21)  # older than 2 × 10 min
     await db.commit()
     assert (await client.get(health)).status_code == 503

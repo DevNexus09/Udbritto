@@ -40,12 +40,12 @@ async def test_request_log_has_template_and_no_pii(
 ) -> None:
     caplog.set_level(logging.INFO, "udbritto.request")
     await client.post(
-        "/api/auth/otp/verify?phone=01711111111",
-        json={"phone": "01711111111", "code": "000000"},
+        "/api/auth/password/forgot?email=rahim@example.com",
+        json={"email": "rahim@example.com"},
         headers={"x-cloud-trace-context": "abc123/1;o=1"},
     )
     rec = next(r for r in caplog.records if r.name == "udbritto.request")
     line = json.loads(JsonFormatter().format(rec))
-    assert line["path"] == "/api/auth/otp/verify" and line["method"] == "POST"
+    assert line["path"] == "/api/auth/password/forgot" and line["method"] == "POST"
     assert line["request_id"] == "abc123" and isinstance(line["ms"], float)
-    assert "01711111111" not in json.dumps(line)
+    assert "rahim" not in json.dumps(line)

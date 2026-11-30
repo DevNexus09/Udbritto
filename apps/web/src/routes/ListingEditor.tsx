@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
-import { api, ApiError, type AiDraft, type Listing } from '../api/client'
+import { api, ApiError, type AiDraft, type Listing, type NearNeed } from '../api/client'
 import { useAuth } from '../auth'
 import { AiPaste, type Parsed } from '../components/AiPaste'
 import { ListingForm } from '../components/ListingForm'
@@ -24,9 +24,12 @@ export function ListingEditor() {
   const [existing, setExisting] = useState<Listing | null>(null)
   const [error, setError] = useState<string | null>(null)
   // A draft handed over by the assistant opens pre-filled, exactly like a pasted one.
-  const handed = (useLocation().state as { parsed?: Parsed } | null)?.parsed
-  const [parsed, setParsed] = useState<Parsed | null>(handed ?? null)
+  // "Offer for this need" (NeedsNear) hands over the need instead.
+  const state = useLocation().state as { parsed?: Parsed; offerFor?: NearNeed } | null
+  const [parsed, setParsed] = useState<Parsed | null>(state?.parsed ?? null)
+  const offerFor = state?.offerFor
   const [parseCount, setParseCount] = useState(0) // remounts the form with each new draft
+  const [key] = useState(() => crypto.randomUUID()) // Idempotency-Key: one listing per form
 
   useEffect(() => {
     if (!user || !id) return
@@ -82,10 +85,23 @@ export function ListingEditor() {
           {!parsed && <p className="text-center text-gray-600">{t('ai.or')}</p>}
           <ListingForm
             key={parseCount}
-            initial={parsed ? fromDraft(parsed.draft) : undefined}
+            initial={
+              parsed
+                ? fromDraft(parsed.draft)
+                : offerFor && {
+                    kind: offerFor.category,
+                    unit: offerFor.unit,
+                    quantity: offerFor.quantity - offerFor.qty_covered,
+                  }
+            }
             highlight={parsed?.draft.uncertain_fields}
             notice={
-              parsed && (
+              (offerFor && !parsed && (
+                <p className="rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900">
+                  {t('need.offerFor', { org: offerFor.org_name_bn, what: offerFor.what })}
+                </p>
+              )) ||
+              (parsed && (
                 <div className="space-y-1 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   <p>{t('ai.review')}</p>
                   {parsed.clamped && parsed.cap && (
@@ -94,11 +110,11 @@ export function ListingEditor() {
                     </p>
                   )}
                 </div>
-              )
+              ))
             }
             submitLabel={t('listing.publish')}
             onSubmit={async (body) => {
-              await api.createListing(body, parsed?.parse_id)
+              await api.createListing(body, key, parsed?.parse_id, offerFor?.id)
               done()
             }}
           />

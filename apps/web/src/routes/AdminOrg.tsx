@@ -82,8 +82,11 @@ export function AdminOrg() {
               </div>
             )}
             <div>
-              <dt className="inline font-semibold">{t('admin.members')}: </dt>
-              <dd className="inline">{data.member_phones.map(digits).join(', ')}</dd>
+              <dt className="inline font-semibold">{t('org.contactPhone')}: </dt>
+              <dd className="inline">
+                {[org.contact_phone, org.contact_phone_alt].filter(Boolean).map(digits).join(', ') ||
+                  '—'}
+              </dd>
             </div>
             {org.review_note && (
               <div>

@@ -1,24 +1,34 @@
 import uuid
 from datetime import UTC, datetime
+from typing import get_args
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi.responses import JSONResponse
+from sqlalchemy import ColumnElement, and_, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user, trading_org
-from app.models import AuditLog, Listing, Org, User
+from app.idempotency import idempotency_key, remember, replay
+from app.models import AuditLog, Listing, Need, Order, Org, User
+from app.pagination import Page, PageParams, offset_of, offset_page, page_params
+from app.ratelimit import Throttle
 from app.schemas.listings import (
+    MAX_PHOTO_BYTES,
     BrowseOut,
     ListingIn,
     ListingOut,
     ListingState,
+    PhotoContentType,
     PhotoIn,
     PhotoUploadOut,
     SafetyRuleOut,
+    WithdrawIn,
 )
 from app.services.effects import after_commit
-from app.services.notify import alert_needs
+from app.services.needs import sync_need
+from app.services.notify import alert_needs, notify
 from app.services.safety_rules import (
     BASE,
     STORAGE_FOR_KIND,
@@ -26,10 +36,16 @@ from app.services.safety_rules import (
     deadline_cap,
     load_hours,
 )
-from app.services.storage import photo_url, presign_photo_upload
-from app.services.transport import blur, estimates, load_rates, near, road_km
+from app.services.storage import confirm, photo_url, presign_photo_upload
+from app.services.transport import blur, estimates, load_rates, near, road_km_sql
 
 router = APIRouter(prefix="/listings", tags=["listings"])
+
+PHOTO_THROTTLE = Throttle(limit=30, seconds=3600)  # presigned photo uploads per org
+# Orders still in play: a listing with any of these can't change unit/kind/storage.
+LIVE = ("requested", "accepted", "transport_agreed", "ready_for_pickup", "picked_up", "disputed")
+WAITING = ("accepted", "transport_agreed", "ready_for_pickup")  # withdraw needs force
+LOCKED_FIELDS = ("unit", "kind", "storage")
 
 
 async def restaurant_org(org: Org = Depends(trading_org)) -> Org:
@@ -82,8 +98,16 @@ async def _check(
         raise HTTPException(422, "invalid_photo")
 
 
+async def _confirm_photos(keys: list[str], known: list[str]) -> None:
+    """New photo keys must really be uploaded, small, and an image (else 400 upload_invalid)."""
+    bucket, types = get_settings().r2_photos_bucket, set(get_args(PhotoContentType))
+    for k in keys:
+        if k not in known:
+            await confirm(bucket, k, MAX_PHOTO_BYTES, types)
+
+
 def _fields(body: ListingIn) -> dict[str, object]:
-    return body.model_dump(exclude={"hygiene_ok", "ai_parse_id"})
+    return body.model_dump(exclude={"hygiene_ok", "ai_parse_id", "need_id"})
 
 
 @router.get("/rules")
@@ -104,31 +128,57 @@ async def rules(
 
 @router.post("/photos", status_code=201)
 async def add_photo(body: PhotoIn, org: Org = Depends(restaurant_org)) -> PhotoUploadOut:
+    if retry_after := PHOTO_THROTTLE.hit(str(org.id)):
+        raise HTTPException(429, "too_many_requests", headers={"Retry-After": str(retry_after)})
     ext = "webp" if body.content_type == "image/webp" else "jpg"
     key = f"listings/{org.id}/{uuid.uuid4()}.{ext}"
     return PhotoUploadOut(
-        key=key, url=photo_url(key), upload_url=presign_photo_upload(key, body.content_type)
+        key=key,
+        url=photo_url(key),
+        upload_url=presign_photo_upload(key, body.content_type, body.size),
     )
 
 
-@router.post("", status_code=201)
+async def _offer_for_need(db: AsyncSession, need_id: uuid.UUID, listing: Listing, org: Org) -> None:
+    """A restaurant answered a need from "needs near me": tell that need's org directly."""
+    need = await db.get(Need, need_id)
+    if need is not None and need.status == "open" and need.org_id != org.id:
+        payload = {"org": org.name_bn, "title": listing.title_bn}
+        await notify(db, [need.org_id], "need_match", payload)
+
+
+@router.post("", status_code=201, response_model=ListingOut)
 async def create_listing(
-    body: ListingIn, org: Org = Depends(restaurant_org), db: AsyncSession = Depends(get_session)
-) -> ListingOut:
+    body: ListingIn,
+    org: Org = Depends(restaurant_org),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+    key: str | None = Depends(idempotency_key),
+) -> ListingOut | JSONResponse:
+    if (stored := await replay(db, user.id, key)) is not None:
+        return stored
     now = datetime.now(UTC)
     await _check(db, org, body, now, now)
     if body.ai_parse_id is not None:  # must be this org's own parse, or the edit-rate lies
         log = await db.get(AuditLog, body.ai_parse_id)
         if log is None or (log.action, log.entity_id) != ("ai.parse_listing", str(org.id)):
             raise HTTPException(422, "invalid_ai_parse")
+        if await db.scalar(select(Listing.id).where(Listing.ai_parse_id == body.ai_parse_id)):
+            raise HTTPException(409, "ai_parse_used")
+    await _confirm_photos(body.photos, [])
     listing = Listing(
         org_id=org.id, qty_remaining=body.quantity, ai_parse_id=body.ai_parse_id, **_fields(body)
     )
     db.add(listing)
-    await db.commit()
+    await db.flush()
     await db.refresh(listing)
+    out = _out(listing, now)
+    remember(db, user.id, key, 201, out)
+    await db.commit()
     await after_commit(alert_needs(db, listing, org))
-    return _out(listing, now)
+    if body.need_id is not None:
+        await after_commit(_offer_for_need(db, body.need_id, listing, org))
+    return out
 
 
 @router.get("/mine")
@@ -159,18 +209,33 @@ async def edit_listing(
     listing_id: uuid.UUID,
     body: ListingIn,
     org: Org = Depends(restaurant_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> ListingOut:
     listing = await _own_active(db, org, listing_id)
     now = datetime.now(UTC)
     await _check(db, org, body, listing.created_at, now)
+    new = _fields(body)
+    changed = sorted(k for k, v in new.items() if getattr(listing, k) != v)
+    if any(f in changed for f in LOCKED_FIELDS):
+        live = select(Order.id).where(Order.listing_id == listing.id, Order.status.in_(LIVE))
+        if await db.scalar(live.limit(1)) is not None:
+            raise HTTPException(409, "listing_locked_fields")
     # Keep whatever is already claimed claimed: remaining moves by the same amount as quantity.
     remaining = listing.qty_remaining + body.quantity - listing.quantity
     if remaining < 0:
         raise HTTPException(409, "quantity_below_claimed")
-    for k, v in _fields(body).items():
+    await _confirm_photos(body.photos, listing.photos)
+    for k, v in new.items():
         setattr(listing, k, v)
     listing.qty_remaining = remaining
+    if changed:
+        detail = {"fields": changed}
+        db.add(
+            AuditLog(
+                actor_id=user.id, action="listing.edit", entity_id=str(listing.id), detail=detail
+            )
+        )
     await db.commit()
     return _out(listing, now)
 
@@ -178,26 +243,65 @@ async def edit_listing(
 @router.post("/{listing_id}/withdraw")
 async def withdraw_listing(
     listing_id: uuid.UUID,
+    body: WithdrawIn | None = None,
     org: Org = Depends(restaurant_org),
+    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ) -> ListingOut:
+    """Requested orders are cancelled; orders already accepted need `force` (409 otherwise)."""
+    body = body or WithdrawIn()
     listing = await _own_active(db, org, listing_id)
+    statuses = ("requested", *WAITING) if body.force else ("requested",)
+    if not body.force:
+        waiting = select(Order.id).where(Order.listing_id == listing.id, Order.status.in_(WAITING))
+        if await db.scalar(waiting.limit(1)) is not None:
+            raise HTTPException(409, "listing_has_active_orders")
+    orders = list(
+        (
+            await db.scalars(
+                select(Order)
+                .where(Order.listing_id == listing.id, Order.status.in_(statuses))
+                .order_by(Order.id)
+                .with_for_update()
+            )
+        ).all()
+    )
+    for o in orders:  # the listing is withdrawn, so its qty_remaining needn't get them back
+        o.status = "cancelled"
+        o.cancel_reason = body.reason or "listing_withdrawn"
+        o.cancelled_by = org.id
     listing.status = "withdrawn"
+    for need_id in {o.need_id for o in orders}:
+        await sync_need(db, need_id)
+    detail = {"force": body.force, "cancelled": [str(o.id) for o in orders]}
+    db.add(
+        AuditLog(
+            actor_id=user.id, action="listing.withdraw", entity_id=str(listing.id), detail=detail
+        )
+    )
     await db.commit()
+    for o in orders:
+        payload = {"org": org.name_bn, "title": o.title_snapshot, "order_id": str(o.id)}
+        await after_commit(notify(db, [o.recipient_org_id], "order_cancelled", payload))
     return _out(listing, datetime.now(UTC))
-
-
-BROWSE_RADIUS_KM = 15
 
 
 @router.get("")
 async def browse(
-    user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
-) -> list[BrowseOut]:
-    """Open offers, nearest first. Unverified users see them too (demo mode); they can't order."""
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+    page: PageParams = Depends(page_params),
+) -> Page[BrowseOut]:
+    """Open offers, nearest first (then soonest deadline). Viewers without an approved org see
+    them too (demo mode), but only inside the pilot zone; they can't order."""
     now = datetime.now(UTC)
+    s = get_settings()
+    viewer = await db.get(Org, user.org_id) if user.org_id else None
+    km: ColumnElement[float | None] = (
+        road_km_sql(viewer.lat, viewer.lng) if viewer else null()  # type: ignore[assignment]
+    )
     q = (
-        select(Listing, Org)
+        select(Listing, Org, km)
         .join(Org, Org.id == Listing.org_id)
         .where(
             Listing.status == "active",
@@ -205,20 +309,25 @@ async def browse(
             Listing.qty_remaining > 0,
             Org.verification_status == "approved",
         )
-        .order_by(Listing.deadline)
-        .limit(500)  # shortcut: sorted by distance in Python; fine at one-zone pilot volume
     )
-    viewer = await db.get(Org, user.org_id) if user.org_id else None
+    if viewer is None or viewer.verification_status != "approved":
+        lat0, lng0, lat1, lng1 = s.pilot_bbox
+        q = q.where(and_(Org.lat.between(lat0, lat1), Org.lng.between(lng0, lng1)))
     if viewer is not None:
-        q = q.where(near(viewer.lat, viewer.lng, BROWSE_RADIUS_KM))
+        q = q.where(
+            Listing.org_id != viewer.id,
+            near(viewer.lat, viewer.lng, s.browse_radius_km),
+            km <= s.browse_radius_km,
+        )
         if viewer.type == "restaurant":
             q = q.where(Listing.kind == "ingredient")  # cooked meals go to NGOs/kitchens only
+        q = q.order_by(km)
+    q = q.order_by(Listing.deadline, Listing.id)
+    offset = offset_of(page)
+    rows = (await db.execute(q.offset(offset).limit(page.limit + 1))).all()
     rates = await load_rates(db)
     out = []
-    for listing, org in (await db.execute(q)).all():
-        km = road_km(viewer.lat, viewer.lng, org.lat, org.lng) if viewer else None
-        if km is not None and km > BROWSE_RADIUS_KM:
-            continue
+    for listing, org, d in rows:
         out.append(
             BrowseOut(
                 **_out(listing, now).model_dump(),
@@ -227,10 +336,8 @@ async def browse(
                 zone=org.zone,
                 lat=blur(org.lat),
                 lng=blur(org.lng),
-                distance_km=None if km is None else round(km, 1),
-                transport=[] if km is None else estimates(rates, km),
+                distance_km=None if d is None else round(d, 1),
+                transport=[] if d is None else estimates(rates, d),
             )
         )
-    if viewer is not None:
-        out.sort(key=lambda x: x.distance_km or 0)
-    return out[:100]
+    return offset_page(out, page, offset)

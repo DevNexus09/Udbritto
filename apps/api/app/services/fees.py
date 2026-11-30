@@ -16,13 +16,13 @@ def taka(x: Decimal) -> int:
     return int(x.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def fee_math(qty: float, unit_price: int, pct: Decimal) -> tuple[int, int]:
+def fee_math(qty: Decimal | float, unit_price: int, pct: Decimal) -> tuple[int, int]:
     """(food value, fee) in whole taka. Donations (price 0) come out as (0, 0)."""
     value = taka(Decimal(str(qty)) * unit_price)
     return value, taka(value * pct / 100)
 
 
-async def record_fee(db: AsyncSession, order: Order, listing: Listing, qty: float) -> None:
+async def record_fee(db: AsyncSession, order: Order, listing: Listing, qty: Decimal) -> None:
     """Add the ledger row for a finished sale, billed on `qty` (what actually arrived).
 
     The caller commits. Donations get no row. Idempotent per order.

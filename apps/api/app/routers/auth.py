@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,16 +12,29 @@ from app.deps import current_user
 from app.models import (
     AssistantMessage,
     AuditLog,
+    AuthToken,
     Notification,
     Order,
     OrderMessage,
     Org,
-    OtpCode,
     PushSubscription,
     RefreshToken,
     User,
 )
-from app.ratelimit import client_ip
+from app.ratelimit import Throttle, client_ip
+from app.schemas.auth import (
+    ChangePasswordIn,
+    CodeIn,
+    ForgotIn,
+    LoginIn,
+    LogoutIn,
+    PhoneIn,
+    ResetIn,
+    SignupIn,
+    TokenIn,
+    TokenOut,
+    UserOut,
+)
 from app.schemas.orgs import OrgOut
 from app.services import auth
 
@@ -32,24 +44,7 @@ REFRESH_COOKIE = "udb_refresh"
 COOKIE_PATH = "/api/auth"
 
 
-class SendOtpIn(BaseModel):
-    phone: str = Field(max_length=32)
-
-
-class VerifyOtpIn(BaseModel):
-    phone: str = Field(max_length=32)
-    code: str = Field(min_length=6, max_length=6)
-
-
-class UserOut(BaseModel):
-    id: uuid.UUID
-    phone: str
-    locale: str
-
-
-class TokenOut(BaseModel):
-    access_token: str
-    user: UserOut
+LOGIN_THROTTLE = Throttle(limit=30, seconds=15 * 60)  # per IP, on top of per-account lockout
 
 
 def _set_refresh_cookie(resp: Response, token: str) -> None:
@@ -65,34 +60,116 @@ def _set_refresh_cookie(resp: Response, token: str) -> None:
     )
 
 
+def _clear_refresh_cookie(resp: Response) -> None:
+    # Browsers only drop a cookie when these attributes match the ones it was set with.
+    s = get_settings()
+    resp.delete_cookie(
+        REFRESH_COOKIE,
+        httponly=True,
+        secure=s.cookie_secure,
+        samesite=s.cookie_samesite,
+        path=COOKIE_PATH,
+    )
+
+
 def _user_out(u: User) -> UserOut:
-    return UserOut(id=u.id, phone=u.phone, locale=u.locale)
+    return UserOut(
+        id=u.id,
+        first_name=u.first_name,
+        last_name=u.last_name,
+        username=u.username,
+        email=u.email,
+        email_verified=u.email_verified_at is not None,
+        phone=u.phone,
+        phone_verified=u.phone_verified_at is not None,
+        locale=u.locale,
+    )
 
 
 def _http(e: auth.AuthError) -> HTTPException:
-    return HTTPException(e.status, e.code)
+    headers = {"Retry-After": str(e.retry_after)} if e.retry_after else None
+    return HTTPException(e.status, e.code, headers=headers)
 
 
-@router.post("/otp/send", status_code=204)
-async def send_otp(
-    body: SendOtpIn, request: Request, db: AsyncSession = Depends(get_session)
-) -> None:
-    try:
-        await auth.send_otp(db, body.phone, client_ip(request.scope))
-    except auth.AuthError as e:
-        raise _http(e) from e
-
-
-@router.post("/otp/verify")
-async def verify_otp(
-    body: VerifyOtpIn, response: Response, db: AsyncSession = Depends(get_session)
-) -> TokenOut:
-    try:
-        user = await auth.verify_otp(db, body.phone, body.code)
-    except auth.AuthError as e:
-        raise _http(e) from e
+async def _session_out(db: AsyncSession, response: Response, user: User) -> TokenOut:
     _set_refresh_cookie(response, await auth.issue_refresh_token(db, user.id))
     return TokenOut(access_token=auth.create_access_token(user.id), user=_user_out(user))
+
+
+@router.post("/signup", status_code=201)
+async def signup(
+    body: SignupIn, response: Response, db: AsyncSession = Depends(get_session)
+) -> TokenOut:
+    try:
+        user = await auth.signup(
+            db, body.first_name, body.last_name, body.username, body.email, body.password
+        )
+    except auth.AuthError as e:
+        raise _http(e) from e
+    out = await _session_out(db, response, user)
+    await auth.send_verify_email(db, user)  # first of the hour: never over the limit
+    return out
+
+
+@router.post("/email/verify")
+async def verify_email(body: TokenIn, db: AsyncSession = Depends(get_session)) -> None:
+    try:
+        await auth.verify_email(db, body.token)
+    except auth.AuthError as e:
+        raise _http(e) from e
+
+
+@router.post("/email/resend", status_code=202)
+async def resend_verify_email(
+    user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+) -> None:
+    if user.email_verified_at is not None:
+        return
+    try:
+        await auth.send_verify_email(db, user)
+    except auth.AuthError as e:
+        raise _http(e) from e
+
+
+@router.post("/password/forgot", status_code=202)
+async def forgot_password(body: ForgotIn, db: AsyncSession = Depends(get_session)) -> None:
+    await auth.forgot_password(db, body.email)
+
+
+@router.post("/password/reset")
+async def reset_password(body: ResetIn, db: AsyncSession = Depends(get_session)) -> None:
+    try:
+        await auth.reset_password(db, body.token, body.password)
+    except auth.AuthError as e:
+        raise _http(e) from e
+
+
+@router.post("/password/change")
+async def change_password(
+    body: ChangePasswordIn,
+    udb_refresh: str | None = Cookie(default=None),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+) -> TokenOut:
+    """Returns a fresh access token: the one used for this call dies with the old password."""
+    try:
+        await auth.change_password(db, user, body.current_password, body.new_password, udb_refresh)
+    except auth.AuthError as e:
+        raise _http(e) from e
+    return TokenOut(access_token=auth.create_access_token(user.id), user=_user_out(user))
+
+
+@router.post("/login")
+async def login(
+    body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_session)
+) -> TokenOut:
+    if retry_after := LOGIN_THROTTLE.hit(client_ip(request.scope)):
+        raise HTTPException(429, "too_many_requests", headers={"Retry-After": str(retry_after)})
+    try:
+        user = await auth.authenticate(db, body.login, body.password)
+    except auth.AuthError as e:
+        raise _http(e) from e
+    return await _session_out(db, response, user)
 
 
 @router.post("/refresh")
@@ -106,8 +183,10 @@ async def refresh(
     try:
         user_id, new_token = await auth.rotate_refresh_token(db, udb_refresh)
     except auth.AuthError as e:
-        response.delete_cookie(REFRESH_COOKIE, path=COOKIE_PATH)
-        raise _http(e) from e
+        # A raised HTTPException drops `response`, so the clearing header rides on the error.
+        cleared = Response()
+        _clear_refresh_cookie(cleared)
+        raise HTTPException(e.status, e.code, headers=dict(cleared.headers)) from e
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(401, "invalid_token")
@@ -118,16 +197,45 @@ async def refresh(
 @router.post("/logout", status_code=204)
 async def logout(
     response: Response,
+    body: LogoutIn | None = None,
     udb_refresh: str | None = Cookie(default=None),
     db: AsyncSession = Depends(get_session),
 ) -> None:
-    if udb_refresh:
-        await auth.revoke_refresh_family(db, udb_refresh)
-    response.delete_cookie(REFRESH_COOKIE, path=COOKIE_PATH)
+    user_id = await auth.revoke_refresh_family(db, udb_refresh) if udb_refresh else None
+    if user_id and body and body.push_endpoint:  # this device stops getting the user's pushes
+        await db.execute(
+            delete(PushSubscription).where(
+                PushSubscription.user_id == user_id,
+                PushSubscription.endpoint == body.push_endpoint,
+            )
+        )
+        await db.commit()
+    _clear_refresh_cookie(response)
 
 
 @router.get("/me")
 async def me(user: User = Depends(current_user)) -> UserOut:
+    return _user_out(user)
+
+
+@router.post("/me/phone/otp/send", status_code=202)
+async def send_phone_otp(
+    body: PhoneIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+) -> None:
+    try:
+        await auth.send_phone_otp(db, user, body.phone)
+    except auth.AuthError as e:
+        raise _http(e) from e
+
+
+@router.post("/me/phone/otp/verify")
+async def verify_phone_otp(
+    body: CodeIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+) -> UserOut:
+    try:
+        await auth.verify_phone_otp(db, user, body.code)
+    except auth.AuthError as e:
+        raise _http(e) from e
     return _user_out(user)
 
 
@@ -145,7 +253,13 @@ async def export_me(
     return {
         "user": {
             "id": user.id,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "username": user.username,
+            "email": user.email,
+            "email_verified_at": user.email_verified_at,
             "phone": user.phone,
+            "phone_verified_at": user.phone_verified_at,
             "locale": user.locale,
             "role": user.role,
             "muted": user.muted,
@@ -185,13 +299,15 @@ async def delete_me(
 ) -> None:
     """Delete the caller's personal data. The org and its order history stay (business records),
     so the user row is anonymised instead of dropped: orders and messages still point at it."""
-    for model in (RefreshToken, PushSubscription, Notification, AssistantMessage):
+    for model in (RefreshToken, AuthToken, PushSubscription, Notification, AssistantMessage):
         await db.execute(delete(model).where(model.user_id == user.id))
-    await db.execute(delete(OtpCode).where(OtpCode.phone == user.phone))
     db.add(AuditLog(actor_id=user.id, action="user.delete", entity_id=str(user.id), detail={}))
-    # Frees the phone number so the person can sign up again later.
-    user.phone = f"x{uuid.uuid4().hex[:15]}"
+    # Scrub identity and free username/email/phone so the person can sign up again later.
+    tag = f"x{uuid.uuid4().hex[:15]}"
+    user.first_name, user.last_name, user.username = "", "", tag
+    user.email, user.password_hash = f"{tag}@deleted.invalid", "!"
+    user.phone, user.phone_verified_at, user.email_verified_at = None, None, None
     user.org_id, user.role, user.muted = None, None, []
     user.deleted_at = datetime.now(UTC)
     await db.commit()
-    response.delete_cookie(REFRESH_COOKIE, path=COOKIE_PATH)
+    _clear_refresh_cookie(response)

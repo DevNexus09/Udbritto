@@ -15,6 +15,8 @@ export function Onboarding() {
   const [nameEn, setNameEn] = useState('')
   const [address, setAddress] = useState('')
   const [zone, setZone] = useState('')
+  const [phone, setPhone] = useState('')
+  const [phoneAlt, setPhoneAlt] = useState('')
   const [pin, setPin] = useState<LatLng | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -33,6 +35,8 @@ export function Onboarding() {
         name_en: nameEn.trim() || undefined,
         address: address.trim(),
         zone: zone.trim() || undefined,
+        contact_phone: phone.trim(),
+        contact_phone_alt: phoneAlt.trim() || undefined,
         ...pin,
       })
       navigate('/', { replace: true })
@@ -102,6 +106,34 @@ export function Onboarding() {
           value={zone}
           placeholder={t('org.zonePlaceholder')}
           onChange={(e) => setZone(e.target.value)}
+        />
+      </label>
+
+      <label className="block space-y-2">
+        <span>{t('org.contactPhone')}</span>
+        <input
+          className={input}
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel"
+          required
+          maxLength={32}
+          placeholder="01XXXXXXXXX"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+        <span className="block text-sm text-gray-500">{t('org.contactPhoneHint')}</span>
+      </label>
+      <label className="block space-y-2">
+        <span>{t('org.contactPhoneAlt')}</span>
+        <input
+          className={input}
+          type="tel"
+          inputMode="tel"
+          maxLength={32}
+          placeholder="01XXXXXXXXX"
+          value={phoneAlt}
+          onChange={(e) => setPhoneAlt(e.target.value)}
         />
       </label>
 

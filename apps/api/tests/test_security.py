@@ -21,8 +21,11 @@ from tests.test_orgs import ADMIN, login
 PUBLIC = {
     "/api/health",
     "/api/health/ready",
-    "/api/auth/otp/send",
-    "/api/auth/otp/verify",
+    "/api/auth/signup",
+    "/api/auth/login",
+    "/api/auth/email/verify",
+    "/api/auth/password/forgot",
+    "/api/auth/password/reset",
     "/api/auth/refresh",
     "/api/auth/logout",
     "/api/impact",
@@ -91,20 +94,19 @@ async def test_other_orgs_data_is_unreachable(
     assert (await client.put(f"/api/listings/{lid}", json=meal(), headers=rest2)).status_code == 404
     assert (await client.post(f"/api/listings/{lid}/withdraw", headers=rest2)).status_code == 404
     assert (await client.get("/api/orders", headers=outsider)).json() == []
-    assert (await client.get("/api/needs/mine", headers=outsider)).json() == []
+    assert (await client.get("/api/needs/mine", headers=outsider)).json()["items"] == []
     assert (await client.get("/api/listings/mine", headers=orgs["rest2"])).json() == []
 
     # Before acceptance, not even the parties see each other's phone or exact address.
     o = (await client.get(f"/api/orders/{oid}", headers=ngo)).json()
     assert (o["donor_contact"], o["recipient_contact"]) == (None, None)
-    browse = (await client.get("/api/listings", headers=ngo)).json()
+    browse = (await client.get("/api/listings", headers=ngo)).json()["items"]
     assert "phones" not in json.dumps(browse) and "+880" not in json.dumps(browse)
 
 
 async def test_export_and_delete_account(
     client: AsyncClient,
     orgs: dict[str, H],  # noqa: F811
-    sms: list[tuple[str, str]],
 ) -> None:
     rest, ngo = orgs["rest"], orgs["ngo"]
     lid = await post_listing(client, rest)
@@ -120,16 +122,15 @@ async def test_export_and_delete_account(
     assert (await client.delete("/api/auth/me", headers=ngo)).status_code == 204
     assert (await client.get("/api/auth/me", headers=ngo)).status_code == 401  # token dead now
     detail = (await client.get(f"/api/orders/{oid}", headers=rest)).json()
-    assert detail["recipient_contact"]["phones"] == []  # the phone is gone from the order too
+    # The org's business number stays with the order; the person's own phone is gone (export above).
+    assert detail["recipient_contact"]["phones"] == ["+8801811111111"]
     assert detail["status"] == "completed"  # but the order history stays
 
-    again = await login(client, sms, "01733333333")  # the number can sign up afresh
+    again = await login(client, "01733333333")  # the number can sign up afresh
     assert (await client.get("/api/orgs/me", headers=again)).json()["org"] is None
 
 
-async def test_rate_limit_per_ip(
-    client: AsyncClient, sms: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_rate_limit_per_ip(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_chat(
         tools: Tools, msgs: list[dict[str, Any]], *_: object
     ) -> AsyncIterator[dict[str, Any]]:
@@ -137,7 +138,7 @@ async def test_rate_limit_per_ip(
         yield {"type": "text", "text": "দুই"}
 
     monkeypatch.setattr("app.services.assistant.chat", fake_chat)
-    h = await login(client, sms, ADMIN)
+    h = await login(client, ADMIN)
     limiter = RateLimit(app, per_minute=3)
     transport = ASGITransport(app=limiter)
     async with AsyncClient(transport=transport, base_url="http://test") as c:

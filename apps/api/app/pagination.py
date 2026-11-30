@@ -48,3 +48,24 @@ async def paginate(db: AsyncSession, stmt: Select[Any], model: Any, p: PageParam
     more = len(rows) > p.limit
     rows = rows[: p.limit]
     return Page(items=rows, next_cursor=_encode(rows[-1]) if more else None)
+
+
+def offset_of(p: PageParams) -> int:
+    """For lists sorted by something other than created_at (distance): the cursor is an offset.
+    shortcut: rows can shift between pages as listings come and go; fine for a browse feed."""
+    if not p.cursor:
+        return 0
+    try:
+        n = int(base64.urlsafe_b64decode(p.cursor.encode()).decode())
+    except ValueError:
+        raise HTTPException(400, "cursor_invalid") from None
+    if n < 0:
+        raise HTTPException(400, "cursor_invalid")
+    return n
+
+
+def offset_page[T](rows: list[T], p: PageParams, offset: int) -> Page[T]:
+    """`rows` fetched with `.offset(offset).limit(p.limit + 1)`."""
+    more = len(rows) > p.limit
+    nxt = base64.urlsafe_b64encode(str(offset + p.limit).encode()).decode() if more else None
+    return Page(items=rows[: p.limit], next_cursor=nxt)

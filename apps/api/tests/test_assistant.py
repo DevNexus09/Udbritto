@@ -41,7 +41,6 @@ async def test_tools_never_cross_orgs(
     client: AsyncClient,
     orgs: dict[str, H],  # noqa: F811
     db: AsyncSession,
-    sms: list[tuple[str, str]],
 ) -> None:
     lid = await post_listing(client, orgs["rest"])
     r = await client.post("/api/orders", json={"listing_id": lid, "qty": 5}, headers=orgs["ngo"])
@@ -64,7 +63,7 @@ async def test_tools_never_cross_orgs(
     found = json.loads(await other.search_offers("cooked_meal", 10, "portion", 5000))
     assert found[0]["parts"][0]["listing_id"] == lid
 
-    await login(client, sms, "01766666666")  # no org yet
+    await login(client, "01766666666")  # no org yet
     nobody = await tools_for(db, "+8801766666666")
     assert "not verified" in await nobody.search_offers("cooked_meal", 1, "portion", 0)
     assert await nobody.get_my_orders() == "The user has no organisation yet."
@@ -128,7 +127,7 @@ def test_history_starts_with_user() -> None:
 
 
 async def test_chat_streams_and_limits(
-    client: AsyncClient, sms: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[list[dict[str, Any]]] = []
 
@@ -142,7 +141,7 @@ async def test_chat_streams_and_limits(
 
     monkeypatch.setattr("app.services.assistant.chat", fake_chat)
     monkeypatch.setattr(get_settings(), "assistant_messages_per_user_per_day", 2)
-    h = await login(client, sms, "01766666666")
+    h = await login(client, "01766666666")
 
     r = await client.post("/api/assistant/chat", json={"text": "হ্যালো"}, headers=h)
     assert r.headers["content-type"].startswith("text/event-stream")

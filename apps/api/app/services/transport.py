@@ -4,7 +4,7 @@ import math
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Org, TransportRate
@@ -64,3 +64,11 @@ def near(lat: float, lng: float, km: float) -> ColumnElement[bool]:
     dlat = km / KM_PER_DEG_LAT
     dlng = km / (KM_PER_DEG_LAT * math.cos(math.radians(lat)))
     return and_(Org.lat.between(lat - dlat, lat + dlat), Org.lng.between(lng - dlng, lng + dlng))
+
+
+def road_km_sql(lat: float, lng: float) -> ColumnElement[float]:
+    """road_km from (lat, lng) to Org.lat/lng, computed in Postgres so it can be sorted on."""
+    p1, p2 = math.radians(lat), func.radians(Org.lat)
+    dp, dl = (p2 - p1) / 2, (func.radians(Org.lng) - math.radians(lng)) / 2
+    h = func.power(func.sin(dp), 2) + math.cos(p1) * func.cos(p2) * func.power(func.sin(dl), 2)
+    return 2 * 6371 * ROAD_FACTOR * func.asin(func.sqrt(func.least(h, 1.0)))

@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from httpx import AsyncClient
 
@@ -12,22 +13,30 @@ NOW = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
 HOME = (23.7808, 90.4152)
 
 
-def offer(qty: float, price: int, dlng: float = 0.005, hours: float = 2, name: str = "x") -> Offer:
+def offer(
+    qty: float,
+    price: int,
+    dlng: float = 0.005,
+    hours: float = 2,
+    name: str = "x",
+    pickup_in: float | None = None,  # hours from NOW
+) -> Offer:
     return Offer(
         listing_id=uuid.uuid4(),
         title_bn=name,
         org_name_bn=name,
         lat=HOME[0],
         lng=HOME[1] + dlng,
-        qty=qty,
+        qty=Decimal(str(qty)),
         unit_price=price,
         deadline=NOW + timedelta(hours=hours),
+        pickup_from=None if pickup_in is None else NOW + timedelta(hours=pickup_in),
     )
 
 
 def spec(qty: float = 50, budget: int = 5000, modes: list[str] | None = None) -> NeedSpec:
     return NeedSpec(
-        quantity=qty,
+        quantity=Decimal(str(qty)),
         budget=budget,
         window_end=NOW + timedelta(hours=4),
         modes=modes or ["rickshaw", "cng"],
@@ -77,6 +86,24 @@ def test_deadline_infeasible_pair_rejected() -> None:
     assert match(spec(), [a, b], DEFAULT_RATES, NOW) == []
 
 
+def test_pickup_from_respected() -> None:
+    later = offer(60, 0, hours=6, pickup_in=5)  # can't be collected before the window ends
+    assert match(spec(), [later], DEFAULT_RATES, NOW) == []
+    wait = offer(60, 0, hours=3, pickup_in=1)  # arrive early, wait an hour: still fine
+    [m] = match(spec(), [wait], DEFAULT_RATES, NOW)
+    assert (m.kind, m.coverage_pct) == ("single", 100)
+
+
+def test_partial_only_when_nothing_covers() -> None:
+    big, small = offer(40, 0, name="80%"), offer(30, 0, name="60%")
+    [m] = match(spec(), [big, small], DEFAULT_RATES, NOW)  # 40 + 30 covers 50 as a pair
+    assert m.kind == "pair"
+    [m] = match(spec(), [big], DEFAULT_RATES, NOW)
+    assert (m.kind, m.parts[0].title_bn, m.total_qty, m.coverage_pct) == ("partial", "80%", 40, 80)
+    assert match(spec(), [small], DEFAULT_RATES, NOW) == []  # under 70%
+    assert [x.kind for x in match(spec(), [big, offer(60, 0)], DEFAULT_RATES, NOW)] == ["single"]
+
+
 async def test_split_pickup_end_to_end(client: AsyncClient, orgs: dict[str, H]) -> None:  # noqa: F811
     rest, rest2, ngo = orgs["rest"], orgs["rest2"], orgs["ngo"]
     a = await post_listing(client, rest, quantity=30, price_per_unit=10)
@@ -118,7 +145,7 @@ async def test_group_is_all_or_nothing(client: AsyncClient, orgs: dict[str, H]) 
     items = [{"listing_id": a, "qty": 30}, {"listing_id": b, "qty": 10}]  # b has only 5
     r = await client.post("/api/orders/group", json={"items": items}, headers=orgs["ngo"])
     assert r.json()["detail"] == "not_enough_left"
-    browse = (await client.get("/api/listings", headers=orgs["ngo"])).json()
+    browse = (await client.get("/api/listings", headers=orgs["ngo"])).json()["items"]
     assert {x["id"]: x["qty_remaining"] for x in browse}[a] == 30  # first claim rolled back
     dup = {"items": [{"listing_id": a, "qty": 1}, {"listing_id": a, "qty": 1}]}
     r = await client.post("/api/orders/group", json=dup, headers=orgs["ngo"])

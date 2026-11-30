@@ -57,9 +57,8 @@ async def invoice_totals(db: AsyncSession, *where: ColumnElement[bool]) -> list[
 
 async def invoice_csv(db: AsyncSession, org_id: uuid.UUID, month: str) -> Response:
     q = (
-        select(FeeEntry, Order, Listing, Org.name_bn)
+        select(FeeEntry, Order, Org.name_bn)
         .join(Order, Order.id == FeeEntry.order_id)
-        .join(Listing, Listing.id == Order.listing_id)
         .join(Org, Org.id == Order.recipient_org_id)
         .where(FeeEntry.org_id == org_id, FeeEntry.invoice_month == month)
         .order_by(FeeEntry.id)
@@ -81,17 +80,17 @@ async def invoice_csv(db: AsyncSession, org_id: uuid.UUID, month: str) -> Respon
             "paid_at",
         ]  # fmt: skip
     )
-    for fee, order, listing, recipient in (await db.execute(q)).all():
+    for fee, order, recipient in (await db.execute(q)).all():
         received = order.received_at or fee.created_at
         w.writerow(
             csv_safe(c)
             for c in [
                 received.astimezone(DHAKA).date().isoformat(),
                 order.id,
-                listing.title_bn,
+                order.title_snapshot,
                 recipient,
                 order.qty_received,
-                listing.unit,
+                order.unit_snapshot,
                 order.unit_price,
                 fee.food_value,
                 fee.fee_pct,
@@ -136,16 +135,19 @@ async def impact(db: AsyncSession, org_id: uuid.UUID | None) -> ImpactOut:
         partner = case((Listing.org_id == org_id, Order.recipient_org_id), else_=Listing.org_id)
     base = select().select_from(Order).join(Listing, Listing.id == Order.listing_id)
     rows = await db.execute(
-        base.add_columns(Listing.unit, Order.unit_price, func.sum(Order.qty_received), func.count())
+        base.add_columns(
+            Order.unit_snapshot, Order.unit_price, func.sum(Order.qty_received), func.count()
+        )
         .where(*delivered)
-        .group_by(Listing.unit, Order.unit_price)
+        .group_by(Order.unit_snapshot, Order.unit_price)
     )
     orgs = await db.scalar(base.add_columns(func.count(distinct(partner))).where(*delivered))
 
     value = {"portion": s.impact_taka_per_portion, "kg": s.impact_taka_per_kg}
     qty = {"portion": 0.0, "kg": 0.0, "pcs": 0.0, "pack": 0.0}
     orders = paid = saved = 0.0
-    for unit, price, q, n in rows.all():
+    for unit, price, dq, n in rows.all():
+        q = float(dq)
         qty[unit] += q
         orders += n
         paid += q * price

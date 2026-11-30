@@ -16,11 +16,17 @@ export function Bell() {
 
   useEffect(() => {
     if (!user) return
-    void syncPush()
+    void syncPush(user.id)
     // Installing the PWA is the natural moment to offer push (PLAN Phase 7).
-    const onInstall = () => void enablePush().catch(() => {})
+    const onInstall = () => void enablePush(user.id).catch(() => {})
+    // The service worker re-subscribed (pushsubscriptionchange): send the new endpoint.
+    const onMessage = (e: MessageEvent) => e.data === 'push-changed' && void syncPush(user.id)
     window.addEventListener('appinstalled', onInstall)
-    return () => window.removeEventListener('appinstalled', onInstall)
+    navigator.serviceWorker?.addEventListener('message', onMessage)
+    return () => {
+      window.removeEventListener('appinstalled', onInstall)
+      navigator.serviceWorker?.removeEventListener('message', onMessage)
+    }
   }, [user])
 
   useEffect(() => {

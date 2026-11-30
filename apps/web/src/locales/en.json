@@ -3,17 +3,13 @@
   "tagline": "One kitchen's surplus, another kitchen's meal",
   "login": {
     "title": "Log in",
-    "phoneLabel": "Mobile number",
-    "phonePlaceholder": "017XXXXXXXX",
-    "sendCode": "Send code",
-    "codeLabel": "6-digit code",
-    "codeSentTo": "Code sent to {{phone}}",
-    "verify": "Log in",
-    "changeNumber": "Change number"
+    "loginLabel": "Username or email",
+    "submit": "Log in",
+    "forgot": "Forgot password?",
+    "noAccount": "New to Udbritto?"
   },
   "home": {
     "loggedIn": "You are logged in",
-    "phone": "Number: {{phone}}",
     "logout": "Log out"
   },
   "lang": {
@@ -26,6 +22,7 @@
     "cursor_invalid": "Couldn't load more, please refresh",
     "proposal_changed": "The transport offer changed. Check the new offer and accept again",
     "invalid_phone": "Enter a valid Bangladeshi mobile number",
+    "contact_phone_required": "The organisation needs a contact phone before it can be approved.",
     "invalid_code": "The code is wrong or expired",
     "too_many_requests": "Too many attempts, please try again later",
     "network": "No internet connection, please try again",
@@ -33,8 +30,8 @@
     "pin_required": "Mark your location on the map",
     "invalid_form": "Please check the form (the location must be in Bangladesh)",
     "already_in_org": "You already belong to an organization",
-    "file_too_large": "File is over 10 MB",
-    "file_type": "Only PDF, JPG, PNG or WebP",
+    "file_too_large": "File is over 5 MB",
+    "file_type": "Only PDF, JPG or WebP",
     "upload_failed": "Upload failed, please try again",
     "note_required": "Please write a reason",
     "forbidden": "You don't have permission",
@@ -70,7 +67,29 @@
     "own_proposal": "The other side has to agree to your proposal",
     "duplicate_listing": "The same offer can't be added twice",
     "billable_above_received": "Billable quantity can't be more than what arrived",
-    "invalid_ai_parse": "That AI draft can't be used, please paste again"
+    "invalid_ai_parse": "That AI draft can't be used, please paste again",
+    "invalid_credentials": "Wrong username/email or password",
+    "account_locked": "Too many wrong passwords. Try again later",
+    "username_taken": "That username is taken",
+    "email_taken": "An account with this email already exists",
+    "password_weak": "Use at least 10 characters, not a common password or your username/email",
+    "username_invalid": "Username: 3–30 lowercase letters, digits, _ or .",
+    "email_invalid": "Enter a valid email address",
+    "email_unverified": "Verify your email first (check your inbox)",
+    "token_invalid": "This link is invalid or already used",
+    "token_expired": "This link has expired, request a new one",
+    "phone_taken": "This number is already used by another account",
+    "too_many_attempts": "Too many wrong codes. Request a new code",
+    "last_admin": "There must be at least one admin",
+    "name_required": "Enter your first and last name",
+    "qty_step_invalid": "Use whole numbers (kg: steps of 0.5)",
+    "listing_has_active_orders": "This offer has accepted orders",
+    "listing_locked_fields": "Kind, unit and storage can't change while orders are open",
+    "ai_parse_used": "This AI draft was already published",
+    "ai_quota": "Today's AI drafts are used up. Fill in the form by hand.",
+    "need_not_open": "This need is no longer open",
+    "need_not_reopenable": "Only a closed need whose time window is still ahead can be reopened",
+    "quantity_below_covered": "Orders already cover more than this quantity"
   },
   "nav": {
     "back": "← Back",
@@ -92,6 +111,9 @@
     "address": "Full address",
     "zone": "Area",
     "zonePlaceholder": "e.g. Banani",
+    "contactPhone": "Contact phone",
+    "contactPhoneHint": "Other organisations will call this number about orders.",
+    "contactPhoneAlt": "Alternative phone (optional)",
     "submit": "Register",
     "none": "You have not registered an organization yet.",
     "register": "Register organization",
@@ -131,7 +153,6 @@
     "title": "Admin panel",
     "empty": "No organizations",
     "status": "Status",
-    "members": "Members",
     "note": "Note",
     "viewMap": "View on map",
     "docs": "Documents",
@@ -171,7 +192,8 @@
     "noneMine": "You have not posted any offers yet.",
     "free": "Free",
     "perUnit": "{{price}}/{{unit}}",
-    "until": "Pick up by {{time}}"
+    "until": "Pick up by {{time}}",
+    "withdrawForceConfirm": "Some orders were already accepted. Withdraw anyway and cancel them? The recipients will be notified."
   },
   "browse": {
     "title": "Find food",
@@ -253,12 +275,20 @@
     "noneNear": "No open needs nearby right now",
     "close": "Close",
     "donationOnly": "Donations only",
-    "budget": "Budget {{amount}}"
+    "budget": "Budget {{amount}}",
+    "covered": "{{covered}}/{{total}} {{unit}} confirmed",
+    "edit": "Edit",
+    "save": "Save changes",
+    "cancelEdit": "Cancel editing",
+    "reopen": "Reopen",
+    "offer": "Offer food for this need",
+    "offerFor": "Offer for {{org}}: \"{{what}}\". They will be notified when you publish."
   },
   "needState": {
     "open": "Open",
     "closed": "Closed",
-    "expired": "Expired"
+    "expired": "Expired",
+    "fulfilled": "Covered"
   },
   "orderStatus": {
     "requested": "Requested",
@@ -335,7 +365,8 @@
     "transport": "{{mode}} {{amount}}",
     "total": "Total approx. {{amount}} · {{minutes}} min",
     "request": "Request in one tap",
-    "estimate": "Costs are estimates; the final price is agreed by both sides"
+    "estimate": "Costs are estimates; the final price is agreed by both sides",
+    "partial": "Covers {{pct}}% of the need"
   },
   "order_group": "Split pickup",
   "chat": {
@@ -427,7 +458,7 @@
     "exportHelp": "Everything Udbritto stores about you, as a file.",
     "export": "Download",
     "deleteTitle": "Delete my account",
-    "deleteHelp": "Removes your phone number, notifications and assistant chats, and signs you out everywhere. Your organization's order records stay, without your number. This can't be undone.",
+    "deleteHelp": "Removes your name, email, phone number, notifications and assistant chats, and signs you out everywhere. Your organization's order records stay, without your details. This can't be undone.",
     "delete": "Delete account",
     "deleteConfirm": "Yes, delete permanently",
     "cancel": "Cancel"
@@ -436,5 +467,70 @@
     "privacy": "Privacy policy",
     "terms": "Terms of use",
     "agree": "By continuing you agree to the"
+  },
+  "signup": {
+    "title": "Create account",
+    "firstName": "First name",
+    "lastName": "Last name",
+    "username": "Username",
+    "usernameHint": "3–30 lowercase letters, digits, _ or .",
+    "email": "Email",
+    "submit": "Create account",
+    "haveAccount": "Already have an account?"
+  },
+  "password": {
+    "label": "Password",
+    "show": "Show",
+    "hide": "Hide",
+    "capsLock": "Caps Lock is on",
+    "rules": "At least 10 characters. Not a common password, your username or your email."
+  },
+  "forgot": {
+    "title": "Reset your password",
+    "help": "Enter your account's email. We'll send a link to set a new password.",
+    "submit": "Send link",
+    "sent": "If {{email}} has an account, a reset link is on its way. It works for 1 hour.",
+    "back": "Back to log in"
+  },
+  "reset": {
+    "title": "Set a new password",
+    "newPassword": "New password",
+    "submit": "Save password",
+    "done": "Password changed. You were logged out everywhere; log in with the new password.",
+    "again": "Request a new link"
+  },
+  "verify": {
+    "title": "Verify email",
+    "done": "Your email is verified. You can now set up your organization.",
+    "again": "Use “Resend email” in the yellow banner to get a new link."
+  },
+  "verifyBanner": {
+    "text": "Verify your email ({{email}}) to set up an organization, list food or order. Check your inbox.",
+    "resend": "Resend email",
+    "sent": "Sent. Check your inbox (and spam)."
+  },
+  "security": {
+    "title": "Security",
+    "changePassword": "Change password",
+    "currentPassword": "Current password",
+    "passwordChanged": "Password changed. Other devices were logged out.",
+    "phone": "Mobile number",
+    "phoneHelp": "Optional: verify your own mobile number with an SMS code.",
+    "phoneVerified": "Verified: {{phone}}. Enter a new number to change it.",
+    "phoneLabel": "Mobile number",
+    "sendCode": "Send code",
+    "codeLabel": "6-digit code",
+    "codeSentTo": "Code sent to {{phone}}",
+    "verify": "Verify",
+    "changeNumber": "Change number",
+    "emailVerified": "verified",
+    "emailUnverified": "not verified"
+  },
+  "showMore": "Show more",
+  "notifications": {
+    "type": {
+      "order_cancelled": "Order cancelled",
+      "need_fulfilled": "Need fully covered"
+    }
   }
 }

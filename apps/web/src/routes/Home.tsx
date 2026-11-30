@@ -4,7 +4,6 @@ import { Link, Navigate } from 'react-router'
 import { api, ApiError, type Me } from '../api/client'
 import { useAuth } from '../auth'
 import { DocUpload } from '../components/DocUpload'
-import { digits } from '../i18n'
 import { Icon } from '../components/Icon'
 import { navItems } from '../layout'
 import { card, errorBox, primaryBtn } from '../ui'
@@ -43,7 +42,7 @@ export function Home() {
         </p>
         <p className="mt-1 text-green-100">
           {org ? `${t(`orgType.${org.type}`)} · ` : ''}
-          {t('home.phone', { phone: digits(user.phone) })}
+          {`${user.first_name} ${user.last_name} · @${user.username}`}
         </p>
       </section>
 

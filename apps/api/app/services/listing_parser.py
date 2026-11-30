@@ -2,12 +2,14 @@
 
 import logging
 from datetime import date, datetime
+from decimal import Decimal
 from functools import lru_cache
 
 from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.qty import UNIT_STEP, to_step
 from app.schemas.listings import Allergen, Unit
 from app.services.safety_rules import DHAKA, Kind, SafetyError, Storage, deadline_cap
 
@@ -57,7 +59,9 @@ field names. Prefer marking uncertain over silently guessing."""
 
 @lru_cache
 def _client() -> AsyncAnthropic:
-    return AsyncAnthropic(api_key=get_settings().anthropic_api_key or None)
+    return AsyncAnthropic(
+        api_key=get_settings().anthropic_api_key or None, timeout=20.0, max_retries=1
+    )
 
 
 async def parse_listing(text: str, now: datetime) -> ListingDraft:
@@ -101,8 +105,14 @@ class ParseError(Exception):
 def apply_safety(
     draft: ListingDraft, hours: dict[str, int], now: datetime
 ) -> tuple[ListingDraft, datetime | None, bool]:
-    """Clamp the deadline to the safety cap. Returns (draft, cap, clamped)."""
+    """Clamp the deadline to the safety cap and round the quantity to the unit's step.
+    Returns (draft, cap, clamped)."""
     uncertain = set(draft.uncertain_fields)
+    if draft.quantity is not None:
+        q = max(UNIT_STEP[draft.unit], to_step(draft.unit, Decimal(str(draft.quantity))))
+        if q != Decimal(str(draft.quantity)):
+            uncertain.add("quantity")
+        draft.quantity = float(q)
     try:
         cap: datetime | None = deadline_cap(
             hours, draft.kind, draft.storage, draft.cooked_at, draft.expiry_date, now

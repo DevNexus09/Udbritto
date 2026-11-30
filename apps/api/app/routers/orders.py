@@ -6,6 +6,7 @@ requested → accepted → transport_agreed → ready_for_pickup → picked_up �
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,7 +18,8 @@ from sqlalchemy.orm import aliased
 from app.db import get_session
 from app.deps import current_user, is_admin, trading_org
 from app.idempotency import idempotency_key, remember, replay
-from app.models import Listing, Order, OrderMessage, Org, User
+from app.models import Listing, Need, Order, OrderMessage, Org, User
+from app.qty import check_qty, to_step
 from app.schemas.orders import (
     AcceptIn,
     Contact,
@@ -40,13 +42,14 @@ from app.schemas.orders import (
 from app.services.auth import AuthError, normalize_phone
 from app.services.effects import after_commit
 from app.services.fees import record_fee
+from app.services.needs import sync_need
 from app.services.notify import notify
 from app.services.storage import presign_doc_upload, presign_doc_view
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
 CANCELLABLE = {"requested", "accepted", "transport_agreed", "ready_for_pickup"}
-SHORTFALL = 0.9  # received below 90% of accepted → dispute
+SHORTFALL = Decimal("0.9")  # received below 90% of accepted (rounded to the unit step) → dispute
 
 
 def _now() -> datetime:
@@ -62,9 +65,9 @@ def base_out(
 ) -> dict[str, Any]:
     return {
         **{c: getattr(order, c) for c in OrderOut.model_fields if hasattr(order, c)},
-        "listing_title": listing.title_bn,
+        "listing_title": order.title_snapshot,
         "kind": listing.kind,
-        "unit": listing.unit,
+        "unit": order.unit_snapshot,
         "deadline": listing.deadline,
         "donor_org_id": donor.id,
         "donor_name_bn": donor.name_bn,
@@ -73,10 +76,10 @@ def base_out(
     }
 
 
-async def _contact(db: AsyncSession, org: Org) -> Contact:
-    phones = await db.scalars(select(User.phone).where(User.org_id == org.id).limit(5))
+def _contact(org: Org) -> Contact:
+    phones = [p for p in (org.contact_phone, org.contact_phone_alt) if p]
     return Contact(
-        name_bn=org.name_bn, address=org.address, lat=org.lat, lng=org.lng, phones=list(phones)
+        name_bn=org.name_bn, address=org.address, lat=org.lat, lng=org.lng, phones=phones
     )
 
 
@@ -94,8 +97,8 @@ async def detail(db: AsyncSession, order: Order, side: Side) -> OrderDetailOut:
     reveal = side == "admin" or order.accepted_at is not None
     return OrderDetailOut(
         **base_out(order, listing, donor, recipient, side),
-        donor_contact=await _contact(db, donor) if reveal else None,
-        recipient_contact=await _contact(db, recipient) if reveal else None,
+        donor_contact=_contact(donor) if reveal else None,
+        recipient_contact=_contact(recipient) if reveal else None,
         receipt_photo_url=presign_doc_view(order.receipt_photo) if order.receipt_photo else None,
     )
 
@@ -135,7 +138,7 @@ async def _tell(db: AsyncSession, order: Order, type_: str, sender: Org) -> None
     async def go() -> None:
         listing = await _get(db, Listing, order.listing_id)
         to = listing.org_id if sender.id == order.recipient_org_id else order.recipient_org_id
-        payload = {"org": sender.name_bn, "title": listing.title_bn, "order_id": str(order.id)}
+        payload = {"org": sender.name_bn, "title": order.title_snapshot, "order_id": str(order.id)}
         await notify(db, [to], type_, payload)
 
     await after_commit(go())
@@ -146,6 +149,13 @@ def _require(order: Order, side: Side, allowed_sides: set[str], statuses: set[st
         raise HTTPException(403, "wrong_side")
     if order.status not in statuses:
         raise HTTPException(409, "invalid_transition")
+
+
+async def _fulfilled(db: AsyncSession, need: Need | None) -> None:
+    """Tell a need's org it's now covered. Call after commit."""
+    if need is not None:
+        payload = {"what": need.what}
+        await after_commit(notify(db, [need.org_id], "need_fulfilled", payload))
 
 
 async def _release(db: AsyncSession, order: Order) -> None:
@@ -176,6 +186,13 @@ async def _claim(
         raise HTTPException(422, "own_listing")
     if listing.kind == "cooked_meal" and org.type == "restaurant":
         raise HTTPException(403, "not_eligible")  # cooked meals go to NGOs/kitchens only
+    check_qty(listing.unit, body.qty)
+    if body.need_id is not None:
+        need = await db.get(Need, body.need_id)
+        if need is None or need.org_id != org.id or need.status != "open":
+            raise HTTPException(409, "need_not_open")
+        if need.window_end <= _now():
+            raise HTTPException(409, "need_not_open")
     # Atomic claim: two requests for the last portions can't both pass this WHERE.
     claimed = await db.scalar(
         update(Listing)
@@ -194,9 +211,12 @@ async def _claim(
         listing_id=listing.id,
         recipient_org_id=org.id,
         group_id=group_id,
+        need_id=body.need_id,
         created_by=user.id,
         qty_requested=body.qty,
         unit_price=claimed,
+        title_snapshot=listing.title_bn,
+        unit_snapshot=listing.unit,
     )
     db.add(order)
     return order
@@ -296,6 +316,7 @@ async def accept(
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"donor"}, {"requested"})
+    check_qty(order.unit_snapshot, body.qty)
     if body.qty > order.qty_requested:
         raise HTTPException(422, "qty_above_requested")
     listing = await _get(db, Listing, order.listing_id)
@@ -310,8 +331,10 @@ async def accept(
     order.qty_accepted = body.qty
     order.accepted_at = _now()
     order.status = "accepted"
+    need = await sync_need(db, order.need_id)
     await db.commit()
     await _tell(db, order, "order_accepted", org)
+    await _fulfilled(db, need)
     return await detail(db, order, side)
 
 
@@ -346,6 +369,7 @@ async def cancel(
     order.status = "cancelled"
     order.cancel_reason = body.reason
     order.cancelled_by = org.id
+    await sync_need(db, order.need_id)
     await db.commit()
     return await detail(db, order, side)
 
@@ -443,6 +467,7 @@ async def receive(
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"recipient"}, {"picked_up"})
+    check_qty(order.unit_snapshot, body.qty_received, allow_zero=True)
     if order.qty_accepted is None or body.qty_received > order.qty_accepted:
         raise HTTPException(422, "qty_above_accepted")
     if body.photo and (not body.photo.startswith(f"orders/{order.id}/") or ".." in body.photo):
@@ -451,7 +476,7 @@ async def receive(
     order.condition = body.condition
     order.receipt_photo = body.photo
     order.received_at = _now()
-    short = body.qty_received < SHORTFALL * order.qty_accepted
+    short = body.qty_received < to_step(order.unit_snapshot, SHORTFALL * order.qty_accepted)
     order.status = "disputed" if short or body.condition == "unsafe" else "completed"
     if order.status == "completed":  # disputed sales are billed when the admin resolves them
         await record_fee(db, order, await _get(db, Listing, order.listing_id), body.qty_received)

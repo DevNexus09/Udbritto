@@ -34,35 +34,35 @@ def need(**over: object) -> dict[str, object]:
 
 
 @pytest.fixture
-async def orgs(client: AsyncClient, sms: list[tuple[str, str]]) -> dict[str, dict[str, str]]:
-    admin = await login(client, sms, ADMIN)
+async def orgs(client: AsyncClient) -> dict[str, dict[str, str]]:
+    admin = await login(client, ADMIN)
     out = {"admin": admin}
     for name, phone, body in (
         ("rest", "01722222222", {**RESTAURANT, "lng": 90.4252}),  # ~1.4 km road from the NGO
         ("ngo", "01733333333", NGO),
         ("far", "01744444444", FAR_NGO),
     ):
-        h = await login(client, sms, phone)
+        h = await login(client, phone)
         assert await review(client, admin, await signup(client, h, body), "approve") == 200
         out[name] = h
     return out
 
 
 async def test_browse_distance_blur_and_radius(
-    client: AsyncClient, sms: list[tuple[str, str]], orgs: dict[str, dict[str, str]]
+    client: AsyncClient, orgs: dict[str, dict[str, str]]
 ) -> None:
     assert (
         await client.post("/api/listings", json=meal(), headers=orgs["rest"])
     ).status_code == 201
 
-    [x] = (await client.get("/api/listings", headers=orgs["ngo"])).json()
+    [x] = (await client.get("/api/listings", headers=orgs["ngo"])).json()["items"]
     assert (x["lat"], x["lng"]) == (blur(RESTAURANT["lat"]), blur(90.4252))  # type: ignore[arg-type]
     assert 1.3 < x["distance_km"] < 1.6
     assert {e["mode"] for e in x["transport"]} == set(DEFAULT_RATES)
 
-    assert (await client.get("/api/listings", headers=orgs["far"])).json() == []
-    demo = await login(client, sms, "01755555555")  # no org: sees everything, no estimates
-    [d] = (await client.get("/api/listings", headers=demo)).json()
+    assert (await client.get("/api/listings", headers=orgs["far"])).json()["items"] == []
+    demo = await login(client, "01755555555")  # no org: sees everything, no estimates
+    [d] = (await client.get("/api/listings", headers=demo)).json()["items"]
     assert (d["distance_km"], d["transport"]) == (None, [])
 
     r = await client.patch(
@@ -71,22 +71,20 @@ async def test_browse_distance_blur_and_radius(
         headers=orgs["admin"],
     )
     assert r.status_code == 200
-    [x] = (await client.get("/api/listings", headers=orgs["ngo"])).json()
+    [x] = (await client.get("/api/listings", headers=orgs["ngo"])).json()["items"]
     assert next(e for e in x["transport"] if e["mode"] == "van")["cost"] == 500
     r = await client.patch("/api/admin/transport-rates/van", json=r.json(), headers=orgs["rest"])
     assert r.status_code == 403
 
 
-async def test_needs_flow(
-    client: AsyncClient, sms: list[tuple[str, str]], orgs: dict[str, dict[str, str]]
-) -> None:
+async def test_needs_flow(client: AsyncClient, orgs: dict[str, dict[str, str]]) -> None:
     r = await client.post("/api/needs", json=need(), headers=orgs["ngo"])
     assert r.status_code == 201, r.text
     nid = r.json()["id"]
     assert r.json()["state"] == "open"
     assert (await client.post("/api/needs", json=need(), headers=orgs["far"])).status_code == 201
 
-    [n] = (await client.get("/api/needs/near", headers=orgs["rest"])).json()
+    [n] = (await client.get("/api/needs/near", headers=orgs["rest"])).json()["items"]
     assert (n["id"], n["org_name_bn"]) == (nid, NGO["name_bn"])
     assert (await client.get("/api/needs/near", headers=orgs["ngo"])).json()["detail"] == (
         "restaurant_only"
@@ -96,14 +94,12 @@ async def test_needs_flow(
     assert r.status_code == 404  # not theirs
     r = await client.post(f"/api/needs/{nid}/close", headers=orgs["ngo"])
     assert r.json()["state"] == "closed"
-    assert (await client.get("/api/needs/near", headers=orgs["rest"])).json() == []
-    mine = (await client.get("/api/needs/mine", headers=orgs["ngo"])).json()
+    assert (await client.get("/api/needs/near", headers=orgs["rest"])).json()["items"] == []
+    mine = (await client.get("/api/needs/mine", headers=orgs["ngo"])).json()["items"]
     assert [m["state"] for m in mine] == ["closed"]
 
 
-async def test_need_validation(
-    client: AsyncClient, sms: list[tuple[str, str]], orgs: dict[str, dict[str, str]]
-) -> None:
+async def test_need_validation(client: AsyncClient, orgs: dict[str, dict[str, str]]) -> None:
     now = datetime.now(UTC)
     r = await client.post("/api/needs", json=need(), headers=orgs["rest"])
     assert r.json()["detail"] == "restaurant_ingredients_only"
@@ -123,7 +119,7 @@ async def test_need_validation(
     r = await client.post("/api/needs", json=need(transport_modes=[]), headers=orgs["ngo"])
     assert r.status_code == 422
 
-    pending = await login(client, sms, "01766666666")
+    pending = await login(client, "01766666666")
     await signup(client, pending, NGO)
     r = await client.post("/api/needs", json=need(), headers=pending)
     assert r.json()["detail"] == "org_not_verified"

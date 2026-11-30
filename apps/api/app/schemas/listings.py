@@ -1,9 +1,11 @@
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from decimal import Decimal
+from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from app.qty import check_qty
 from app.schemas.orgs import OrgType
 from app.services.safety_rules import Kind, Storage
 from app.services.transport import Estimate
@@ -20,7 +22,7 @@ class ListingIn(BaseModel):
     kind: Kind
     title_bn: str = Field(min_length=2, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
-    quantity: float = Field(gt=0, le=100_000)
+    quantity: Decimal
     unit: Unit
     price_per_unit: int = Field(ge=0, le=100_000)  # whole taka; 0 = donation
     storage: Storage
@@ -32,6 +34,17 @@ class ListingIn(BaseModel):
     deadline: AwareDatetime
     hygiene_ok: Literal[True]  # the donor declaration checkbox; the form can't submit without it
     ai_parse_id: int | None = None  # set when published from an AI draft (create only)
+    need_id: uuid.UUID | None = None  # "offer for this need": alerts that need's org (create only)
+
+    @model_validator(mode="after")
+    def _qty(self) -> Self:
+        check_qty(self.unit, self.quantity)
+        return self
+
+
+class WithdrawIn(BaseModel):
+    force: bool = False  # also cancel orders the restaurant already accepted
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class ListingOut(BaseModel):
@@ -74,8 +87,12 @@ class TransportRateIn(BaseModel):
     kmh: int = Field(ge=1, le=120)
 
 
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
+
 class PhotoIn(BaseModel):
     content_type: PhotoContentType
+    size: int = Field(gt=0, le=MAX_PHOTO_BYTES)  # signed into the PUT, re-checked on publish
 
 
 class PhotoUploadOut(BaseModel):

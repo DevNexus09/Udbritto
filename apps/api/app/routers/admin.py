@@ -1,6 +1,7 @@
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from statistics import median
 from typing import Any
 
@@ -21,8 +22,10 @@ from app.models import (
     User,
     VerificationDoc,
 )
+from app.qty import check_qty
 from app.routers.fees import Month, invoice_csv, invoice_totals
 from app.routers.orders import Donor, Recipient, _get, base_out, detail
+from app.schemas.auth import AdminFlagIn
 from app.schemas.fees import InvoiceOut, MetricsOut, NoShowOrg
 from app.schemas.listings import SafetyRuleIn, TransportRateIn
 from app.schemas.orders import OrderDetailOut, OrderOut, OrderStatus, ResolveIn
@@ -44,6 +47,34 @@ TRANSITIONS: dict[str, tuple[set[str], str]] = {
 }
 
 
+@router.post("/users/{user_id}/admin", status_code=204)
+async def set_admin(
+    user_id: uuid.UUID,
+    body: AdminFlagIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> None:
+    # Lock every admin row so two admins demoting each other can't leave nobody in charge.
+    admins = set((await db.scalars(select(User.id).where(User.is_admin).with_for_update())).all())
+    user = await db.get(User, user_id, with_for_update=True)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(404, "not_found")
+    if user.is_admin == body.is_admin:
+        return
+    if not body.is_admin and admins == {user.id}:
+        raise HTTPException(409, "last_admin")
+    user.is_admin = body.is_admin
+    db.add(
+        AuditLog(
+            actor_id=admin.id,
+            action="user.admin" if body.is_admin else "user.unadmin",
+            entity_id=str(user.id),
+            detail={},
+        )
+    )
+    await db.commit()
+
+
 @router.get("/orgs")
 async def list_orgs(
     status: OrgStatus = "pending", db: AsyncSession = Depends(get_session)
@@ -58,9 +89,10 @@ async def get_org(org_id: uuid.UUID, db: AsyncSession = Depends(get_session)) ->
     if org is None:
         raise HTTPException(404, "not_found")
     docs = await db.scalars(
-        select(VerificationDoc).where(VerificationDoc.org_id == org_id).order_by(VerificationDoc.id)
+        select(VerificationDoc)
+        .where(VerificationDoc.org_id == org_id, VerificationDoc.uploaded)
+        .order_by(VerificationDoc.id)
     )
-    phones = await db.scalars(select(User.phone).where(User.org_id == org_id))
     return AdminOrgOut(
         org=OrgOut.model_validate(org),
         docs=[
@@ -69,7 +101,6 @@ async def get_org(org_id: uuid.UUID, db: AsyncSession = Depends(get_session)) ->
             )
             for d in docs
         ],
-        member_phones=list(phones),
     )
 
 
@@ -88,6 +119,8 @@ async def review_org(
         raise HTTPException(409, "invalid_transition")
     if body.action != "approve" and not (body.note and body.note.strip()):
         raise HTTPException(422, "note_required")  # the org needs to know what to fix
+    if body.action == "approve" and not org.contact_phone:
+        raise HTTPException(409, "contact_phone_required")  # counterparties must reach it
 
     before = org.verification_status
     org.verification_status, org.review_note, org.reviewed_at = to, body.note, datetime.now(UTC)
@@ -186,8 +219,9 @@ async def resolve_dispute(
         raise HTTPException(404, "not_found")
     if order.status != "disputed":
         raise HTTPException(409, "invalid_transition")
-    received = order.qty_received or 0
+    received = order.qty_received or Decimal(0)
     billable = received if body.billable_qty is None else body.billable_qty
+    check_qty(order.unit_snapshot, billable, allow_zero=True)
     if billable > received:
         raise HTTPException(422, "billable_above_received")  # only what arrived is billable
     order.status = "resolved"
@@ -198,7 +232,11 @@ async def resolve_dispute(
             actor_id=admin.id,
             action="order.resolve",
             entity_id=str(order.id),
-            detail={"note": body.note, "qty_received": received, "billable_qty": billable},
+            detail={
+                "note": body.note,
+                "qty_received": float(received),
+                "billable_qty": float(billable),
+            },
         )
     )
     await db.commit()

@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
@@ -12,8 +13,8 @@ H = dict[str, str]
 
 
 @pytest.fixture
-async def orgs(client: AsyncClient, sms: list[tuple[str, str]]) -> dict[str, H]:
-    admin = await login(client, sms, ADMIN)
+async def orgs(client: AsyncClient) -> dict[str, H]:
+    admin = await login(client, ADMIN)
     out = {"admin": admin}
     for name, phone, body in (
         ("rest", "01722222222", RESTAURANT),
@@ -21,7 +22,7 @@ async def orgs(client: AsyncClient, sms: list[tuple[str, str]]) -> dict[str, H]:
         ("ngo2", "01744444444", {**NGO, "name_bn": "দ্বিতীয় এনজিও"}),
         ("rest2", "01755555555", {**RESTAURANT, "name_bn": "অন্য রেস্তোরাঁ"}),
     ):
-        h = await login(client, sms, phone)
+        h = await login(client, phone)
         assert await review(client, admin, await signup(client, h, body), "approve") == 200
         out[name] = h
     return out
@@ -33,7 +34,7 @@ async def post_listing(client: AsyncClient, h: H, **over: object) -> str:
     return str(r.json()["id"])
 
 
-async def remaining(db: AsyncSession, lid: str) -> float:
+async def remaining(db: AsyncSession, lid: str) -> Decimal:
     listing = await db.get(Listing, lid, populate_existing=True)
     assert listing is not None
     return listing.qty_remaining
@@ -60,7 +61,8 @@ async def test_full_flow_ends_in_dispute(
     o = r.json()
     assert (o["status"], o["qty_accepted"]) == ("accepted", 20)
     assert o["donor_contact"]["address"] == RESTAURANT["address"]
-    assert o["donor_contact"]["phones"] == ["+8801722222222"]
+    # The org's contact numbers, never members' personal phones.
+    assert o["donor_contact"]["phones"] == ["+8801822222222", "+8801822222223"]
     assert await remaining(db, lid) == 20  # partial accept gave 10 back
 
     r = await client.post(f"/api/orders/{oid}/ready", headers=rest)

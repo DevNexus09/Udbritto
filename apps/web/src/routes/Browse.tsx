@@ -7,6 +7,7 @@ import {
   ApiError,
   KINDS,
   MODES,
+  qtyInput,
   type Allergen,
   type BrowseListing,
   type Kind,
@@ -16,7 +17,8 @@ import {
 import { useAuth } from '../auth'
 import { ListingCard } from '../components/ListingCard'
 import { digits } from '../i18n'
-import { errorBox, input } from '../ui'
+import { usePaged } from '../paged'
+import { errorBox, input, outlineBtn } from '../ui'
 
 // MapLibre is ~250 KB gzipped: load it only when the map tab opens, so the list is fast on 3G.
 const BrowseMap = lazy(() => import('../components/BrowseMap'))
@@ -54,10 +56,8 @@ function RequestForm({ listing: l }: { listing: BrowseListing }) {
           <input
             className={input}
             type="number"
-            inputMode="decimal"
-            min="0.1"
+            {...qtyInput(l.unit)}
             max={l.qty_remaining}
-            step="any"
             required
             value={qty}
             onChange={(e) => setQty(e.target.value)}
@@ -83,8 +83,7 @@ function RequestForm({ listing: l }: { listing: BrowseListing }) {
 export function Browse() {
   const { t } = useTranslation()
   const { user } = useAuth()
-  const [listings, setListings] = useState<BrowseListing[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { items: listings, error, reload, more, hasMore } = usePaged(api.browse)
   const [view, setView] = useState<'list' | 'map'>('list')
   const [selected, setSelected] = useState<string | null>(null)
 
@@ -99,9 +98,9 @@ export function Browse() {
 
   useEffect(() => {
     if (!user) return
-    api.browse().then(setListings, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+    void reload()
     api.myOrg().then(setMe, () => undefined) // only decides whether to show request buttons
-  }, [user])
+  }, [user, reload])
   const myOrg = me?.org?.verification_status === 'approved' ? me.org : null
 
   const shown = useMemo(
@@ -276,6 +275,11 @@ export function Browse() {
 
       {view === 'list' && (
         <div className="grid items-start gap-3 lg:grid-cols-2">{shown.map(card)}</div>
+      )}
+      {hasMore && (
+        <button type="button" onClick={() => void more()} className={outlineBtn}>
+          {t('showMore')}
+        </button>
       )}
       {view === 'map' && listings && (
         <>

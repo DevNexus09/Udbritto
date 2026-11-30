@@ -11,9 +11,12 @@ from sqlalchemy import (
     MetaData,
     Numeric,
     String,
+    Text,
+    false,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Stable constraint names so Alembic autogenerate produces clean diffs.
@@ -32,9 +35,27 @@ class Base(DeclarativeBase):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        Index("uq_users_phone", "phone", unique=True, postgresql_where=text("phone IS NOT NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    phone: Mapped[str] = mapped_column(String(16), unique=True)  # E.164, e.g. +8801712345678
+    first_name: Mapped[str] = mapped_column(String(60))
+    last_name: Mapped[str] = mapped_column(String(60))
+    username: Mapped[str] = mapped_column(String(30), unique=True)  # ^[a-z0-9_.]{3,30}$, lowercase
+    email: Mapped[str] = mapped_column(String(254), unique=True)  # stored lowercase
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    password_hash: Mapped[str] = mapped_column(Text)  # argon2id
+    # Optional personal phone, verified in the profile. E.164, e.g. +8801712345678
+    phone: Mapped[str | None] = mapped_column(String(14))
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_admin: Mapped[bool] = mapped_column(default=False, server_default=false())
+    failed_logins: Mapped[int] = mapped_column(default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Access tokens issued before this are rejected.
+    password_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     locale: Mapped[str] = mapped_column(String(2), default="bn")
     org_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"), index=True)
     role: Mapped[str | None] = mapped_column(String(8))  # manager | staff
@@ -63,9 +84,13 @@ class Org(Base):
     # shortcut: plain lat/lng + bounding box + haversine (app/services/transport.py), no PostGIS.
     # Add a geography(Point) column + GiST index if orgs grow past ~10k.
     lat: Mapped[float] = mapped_column(index=True)
-    lng: Mapped[float]
+    lng: Mapped[float] = mapped_column(index=True)
     address: Mapped[str] = mapped_column(String(500))
     zone: Mapped[str | None] = mapped_column(String(50))
+    # What counterparties call (E.164). Required on create; nullable only for orgs made before
+    # it existed, and approval refuses an org without one.
+    contact_phone: Mapped[str | None] = mapped_column(String(14))
+    contact_phone_alt: Mapped[str | None] = mapped_column(String(14))
     verification_status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
     review_note: Mapped[str | None] = mapped_column(String(1000))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -80,6 +105,8 @@ class VerificationDoc(Base):
     kind: Mapped[str] = mapped_column(String(24))
     storage_key: Mapped[str] = mapped_column(String(200))
     content_type: Mapped[str] = mapped_column(String(64))
+    # False until POST /orgs/me/docs/{id}/confirm has checked the object in R2.
+    uploaded: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -94,20 +121,28 @@ class AuditLog(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class OtpCode(Base):
-    __tablename__ = "otp_codes"
+AUTH_TOKEN_PURPOSES = ("email_verify", "password_reset", "phone_otp")
+
+
+class AuthToken(Base):
+    """One-time secrets sent to the user: email links and phone OTP codes (HMAC'd, never raw)."""
+
+    __tablename__ = "auth_tokens"
     __table_args__ = (
-        Index("ix_otp_codes_phone_created", "phone", "created_at"),
-        Index("ix_otp_codes_ip_created", "ip", "created_at"),
+        CheckConstraint(f"purpose IN {AUTH_TOKEN_PURPOSES}", name="purpose"),
+        Index("ix_auth_tokens_user_purpose_created", "user_id", "purpose", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    phone: Mapped[str] = mapped_column(String(16))
-    code_hash: Mapped[str] = mapped_column(String(64))
-    ip: Mapped[str | None] = mapped_column(INET)
-    attempts: Mapped[int] = mapped_column(default=0)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    purpose: Mapped[str] = mapped_column(String(16))
+    # phone_otp only: the number being verified; becomes users.phone once the code matches.
+    phone: Mapped[str | None] = mapped_column(String(14), index=True)
+    # Not unique: the same user can draw the same 6-digit OTP twice.
+    token_hash: Mapped[str] = mapped_column(String(64), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -152,6 +187,14 @@ class Listing(Base):
             "deadline",
             postgresql_where="status = 'active'",
         ),
+        Index("ix_listings_active_kind_unit", "kind", "unit", postgresql_where="status = 'active'"),
+        # One listing per AI parse, so the edit rate counts each draft once.
+        Index(
+            "uq_listings_ai_parse_id",
+            "ai_parse_id",
+            unique=True,
+            postgresql_where="ai_parse_id IS NOT NULL",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -159,8 +202,8 @@ class Listing(Base):
     kind: Mapped[str] = mapped_column(String(12))
     title_bn: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(String(2000))
-    quantity: Mapped[float]
-    qty_remaining: Mapped[float]
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 1))  # unit steps: app/qty.py
+    qty_remaining: Mapped[Decimal] = mapped_column(Numeric(10, 1))
     unit: Mapped[str] = mapped_column(String(8))  # portion | kg | pcs | pack
     price_per_unit: Mapped[int] = mapped_column(default=0)  # whole taka; 0 = donation
     storage: Mapped[str] = mapped_column(String(16))
@@ -190,7 +233,7 @@ class TransportRate(Base):
     kmh: Mapped[int]  # average city speed, for travel-time estimates
 
 
-NEED_STATUSES = ("open", "closed")
+NEED_STATUSES = ("open", "fulfilled", "closed")
 
 
 class Need(Base):
@@ -202,19 +245,22 @@ class Need(Base):
         CheckConstraint("max_budget_total >= 0", name="max_budget_total"),
         CheckConstraint("window_start < window_end", name="window"),
         Index("ix_needs_open_window_end", "window_end", postgresql_where="status = 'open'"),
+        Index("ix_needs_org_created", "org_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
     category: Mapped[str] = mapped_column(String(12))
     what: Mapped[str] = mapped_column(String(500))
-    quantity: Mapped[float]
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 1))
     unit: Mapped[str] = mapped_column(String(8))
     max_budget_total: Mapped[int] = mapped_column(default=0)  # whole taka; 0 = donations only
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     transport_modes: Mapped[list[str]] = mapped_column(ARRAY(String(10)), default=list)
-    status: Mapped[str] = mapped_column(String(8), default="open")
+    status: Mapped[str] = mapped_column(String(10), default="open")
+    # Last need_match alert; new-listing alerts are throttled to one per 30 min per need.
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -251,11 +297,15 @@ class Order(Base):
     listing_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("listings.id"), index=True)
     recipient_org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
     group_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
+    need_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("needs.id"), index=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(String(16), default="requested", index=True)
-    qty_requested: Mapped[float]
-    qty_accepted: Mapped[float | None]
-    unit_price: Mapped[int]  # price_per_unit when requested, so later edits don't change it
+    qty_requested: Mapped[Decimal] = mapped_column(Numeric(10, 1))
+    qty_accepted: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
+    # Snapshots taken when requested, so later listing edits don't rewrite the order or invoice.
+    unit_price: Mapped[int]
+    title_snapshot: Mapped[str] = mapped_column(String(200))
+    unit_snapshot: Mapped[str] = mapped_column(String(8))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Transport agreement: one side proposes, the other accepts; a counter-proposal overwrites.
     transport_mode: Mapped[str | None] = mapped_column(String(20))
@@ -268,7 +318,7 @@ class Order(Base):
     transport_proposed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     transport_agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    qty_received: Mapped[float | None]
+    qty_received: Mapped[Decimal | None] = mapped_column(Numeric(10, 1))
     condition: Mapped[str | None] = mapped_column(String(10))
     receipt_photo: Mapped[str | None] = mapped_column(String(200))  # private-bucket key
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

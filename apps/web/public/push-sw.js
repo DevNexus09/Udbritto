@@ -21,3 +21,16 @@ self.addEventListener('notificationclick', (event) => {
     }),
   )
 })
+
+// The browser rotated or dropped the subscription: make a new one and let open pages tell the API
+// (the worker has no access token). With no page open, syncPush sends it on the next visit.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const options = event.oldSubscription?.options
+  if (!options?.applicationServerKey) return
+  event.waitUntil(
+    self.registration.pushManager
+      .subscribe(options)
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((wins) => wins.forEach((w) => w.postMessage('push-changed'))),
+  )
+})

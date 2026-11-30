@@ -1,6 +1,19 @@
-// shortcut: hand-written types for the few auth endpoints; generate from /api/openapi.json
-// once openapi-typescript supports TypeScript 7 (or when the API surface grows in Phase 1).
-export type User = { id: string; phone: string; locale: string }
+// shortcut: hand-written API types; generate from /api/openapi.json once openapi-typescript
+// supports TypeScript 7.
+export type User = {
+  id: string
+  first_name: string
+  last_name: string
+  username: string
+  email: string
+  email_verified: boolean
+  phone: string | null
+  phone_verified: boolean
+  locale: string
+}
+export type SignupIn = Pick<User, 'first_name' | 'last_name' | 'username' | 'email'> & {
+  password: string
+}
 /** A cursor-paginated list (API `app/pagination.py`): pass `next_cursor` back as `?cursor=`. */
 export type Page<T> = { items: T[]; next_cursor: string | null }
 type TokenOut = { access_token: string; user: User }
@@ -20,11 +33,15 @@ export type OrgIn = {
   lng: number
   address: string
   zone?: string
+  contact_phone: string
+  contact_phone_alt?: string
 }
 export type Org = Required<OrgIn> & {
   id: string
   name_en: string | null
   zone: string | null
+  contact_phone: string | null // null only for orgs created before contact phones existed
+  contact_phone_alt: string | null
   verification_status: OrgStatus
   review_note: string | null
   created_at: string
@@ -44,7 +61,6 @@ export type Me = {
 export type AdminOrg = {
   org: Org
   docs: (Doc & { url: string })[]
-  member_phones: string[]
 }
 export type ReviewAction = 'approve' | 'reject' | 'suspend'
 
@@ -69,6 +85,15 @@ export const ALLERGENS = [
 ] as const
 export type Kind = (typeof KINDS)[number]
 export type Unit = (typeof UNITS)[number]
+// Quantity steps per unit (mirrors apps/api/app/qty.py): whole portions/pieces/packs, half kg.
+export const UNIT_STEP: Record<Unit, number> = { portion: 1, pcs: 1, pack: 1, kg: 0.5 }
+// Spread onto a quantity <input type="number"> so the browser only accepts valid steps.
+export const qtyInput = (unit: Unit) =>
+  ({
+    min: UNIT_STEP[unit],
+    step: UNIT_STEP[unit],
+    inputMode: unit === 'kg' ? 'decimal' : 'numeric',
+  }) as const
 export type Storage = (typeof STORAGES)[number]
 export type Allergen = (typeof ALLERGENS)[number]
 export type SafetyRule = {
@@ -136,12 +161,15 @@ export type NeedIn = {
   window_end: string
   transport_modes: Mode[]
 }
+export const NEED_STATES = ['open', 'fulfilled', 'closed', 'expired'] as const
 export type Need = NeedIn & {
   id: string
   org_id: string
-  state: 'open' | 'closed' | 'expired'
+  state: (typeof NEED_STATES)[number]
+  qty_covered: number // accepted quantity of this need's live orders
   created_at: string
 }
+export type NeedPatch = Omit<NeedIn, 'category' | 'unit'>
 export type NearNeed = Need & OrgInfo & { distance_km: number }
 export type MatchPart = {
   listing_id: string
@@ -152,12 +180,15 @@ export type MatchPart = {
   deadline: string
 }
 export type Match = {
+  kind: 'single' | 'pair' | 'partial' // partial: covers 70-99% of the need
   parts: MatchPart[] // two parts = split pickup from two restaurants
   food_cost: number
   transport_mode: Mode
   transport_cost: number
   total_cost: number
   minutes: number
+  total_qty: number
+  coverage_pct: number
 }
 export type NeedDraft = Pick<
   NeedIn,
@@ -236,6 +267,7 @@ export type Order = {
   recipient_org_id: string
   recipient_name_bn: string
   group_id: string | null // shared by the parts of a split pickup
+  need_id: string | null // the recipient's need this order was placed for
   side: 'donor' | 'recipient' | 'admin'
   status: OrderStatus
   qty_requested: number
@@ -281,8 +313,10 @@ export const NOTIFICATION_TYPES = [
   'order_requested',
   'order_accepted',
   'transport_proposed',
+  'order_cancelled',
   'deadline_soon',
   'need_match',
+  'need_fulfilled',
   'verification',
 ] as const
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number]
@@ -362,12 +396,15 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
     throw new ApiError('network', 0)
   }
 
-  if (res.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await refresh()) return request<T>(path, init, false)
-  }
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { detail?: unknown }
-    throw new ApiError(typeof body.detail === 'string' ? body.detail : 'unknown', res.status)
+    const code = typeof body.detail === 'string' ? body.detail : 'unknown'
+    // Only an expired/missing access token is worth a refresh; a wrong password is not.
+    const stale = code === 'invalid_token' || code === 'not_authenticated'
+    if (res.status === 401 && stale && retry && path !== '/auth/refresh') {
+      if (await refresh()) return request<T>(path, init, false)
+    }
+    throw new ApiError(code, res.status)
   }
   if (res.status === 204) return undefined as T
   // CSV exports come back as a file, everything else as JSON.
@@ -383,12 +420,16 @@ export function saveFile(blob: Blob, name: string): void {
   URL.revokeObjectURL(a.href)
 }
 
-function post<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
+function post<T>(path: string, body?: unknown, method = 'POST', key?: string): Promise<T> {
   return request<T>(path, {
     method,
     body: body ? JSON.stringify(body) : undefined,
+    headers: key ? { 'Idempotency-Key': key } : undefined,
   })
 }
+
+const paged = (path: string, cursor?: string | null) =>
+  cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path
 
 async function putToR2(url: string, body: Blob): Promise<void> {
   const res = await fetch(url, {
@@ -397,6 +438,13 @@ async function putToR2(url: string, body: Blob): Promise<void> {
     headers: { 'Content-Type': body.type },
   }).catch(() => null)
   if (!res?.ok) throw new ApiError(res ? 'upload_failed' : 'network', res?.status ?? 0)
+}
+
+// Keep the new access token from a login-like response and hand back its user.
+async function session(out: Promise<TokenOut>): Promise<User> {
+  const { access_token, user } = await out
+  accessToken = access_token
+  return user
 }
 
 let inflight: Promise<User | null> | null = null
@@ -419,14 +467,20 @@ export function refresh(): Promise<User | null> {
 }
 
 export const api = {
-  sendOtp: (phone: string) => post<void>('/auth/otp/send', { phone }),
-  async verifyOtp(phone: string, code: string): Promise<User> {
-    const out = await post<TokenOut>('/auth/otp/verify', { phone, code })
-    accessToken = out.access_token
-    return out.user
-  },
-  async logout(): Promise<void> {
-    await post<void>('/auth/logout').catch(() => undefined)
+  signup: (body: SignupIn) => session(post<TokenOut>('/auth/signup', body)),
+  login: (login: string, password: string) =>
+    session(post<TokenOut>('/auth/login', { login, password })),
+  verifyEmail: (token: string) => post<void>('/auth/email/verify', { token }),
+  resendVerifyEmail: () => post<void>('/auth/email/resend'),
+  forgotPassword: (email: string) => post<void>('/auth/password/forgot', { email }),
+  resetPassword: (token: string, password: string) =>
+    post<void>('/auth/password/reset', { token, password }),
+  changePassword: (current_password: string, new_password: string) =>
+    session(post<TokenOut>('/auth/password/change', { current_password, new_password })),
+  sendPhoneCode: (phone: string) => post<void>('/auth/me/phone/otp/send', { phone }),
+  verifyPhoneCode: (code: string) => post<User>('/auth/me/phone/otp/verify', { code }),
+  async logout(push_endpoint?: string): Promise<void> {
+    await post<void>('/auth/logout', { push_endpoint: push_endpoint ?? null }).catch(() => undefined)
     accessToken = null
   },
   me: () => request<User>('/auth/me'),
@@ -439,11 +493,13 @@ export const api = {
   myOrg: () => request<Me>('/orgs/me'),
   createOrg: (body: OrgIn) => post<Org>('/orgs', body),
   async uploadDoc(kind: DocKind, file: File): Promise<void> {
-    const { upload_url } = await post<{ upload_url: string }>('/orgs/me/docs', {
+    const { doc, upload_url } = await post<{ doc: Doc; upload_url: string }>('/orgs/me/docs', {
       kind,
       content_type: file.type,
+      size: file.size,
     })
     await putToR2(upload_url, file) // straight to R2: the file never passes through the API
+    await post<Doc>(`/orgs/me/docs/${doc.id}/confirm`) // the API checks the stored file
   },
 
   adminOrgs: (status: OrgStatus) => request<Org[]>(`/admin/orgs?status=${status}`),
@@ -452,12 +508,19 @@ export const api = {
     post<Org>(`/admin/orgs/${id}/review`, { action, note: note || null }),
 
   safetyRules: () => request<SafetyRule[]>('/listings/rules'),
-  browse: () => request<BrowseListing[]>('/listings'),
+  browse: (cursor?: string | null) => request<Page<BrowseListing>>(paged('/listings', cursor)),
   myListings: () => request<Listing[]>('/listings/mine'),
-  createListing: (body: ListingIn, ai_parse_id?: number) =>
-    post<Listing>('/listings', { ...body, ai_parse_id: ai_parse_id ?? null }),
+  // `key`: one Idempotency-Key per form, so a double tap or retry creates one listing.
+  createListing: (body: ListingIn, key: string, ai_parse_id?: number, need_id?: string) =>
+    post<Listing>(
+      '/listings',
+      { ...body, ai_parse_id: ai_parse_id ?? null, need_id: need_id ?? null },
+      'POST',
+      key,
+    ),
   editListing: (id: string, body: ListingIn) => post<Listing>(`/listings/${id}`, body, 'PUT'),
-  withdrawListing: (id: string) => post<Listing>(`/listings/${id}/withdraw`),
+  withdrawListing: (id: string, force = false) =>
+    post<Listing>(`/listings/${id}/withdraw`, { force }),
   parseListing: (text: string) =>
     post<{ parse_id: number; draft: AiDraft; cap: string | null; clamped: boolean }>(
       '/ai/parse-listing',
@@ -466,20 +529,24 @@ export const api = {
   async uploadPhoto(photo: Blob): Promise<{ key: string; url: string }> {
     const out = await post<{ key: string; url: string; upload_url: string }>('/listings/photos', {
       content_type: photo.type,
+      size: photo.size,
     })
     await putToR2(out.upload_url, photo)
     return out
   },
 
   createNeed: (body: NeedIn) => post<Need>('/needs', body),
-  myNeeds: () => request<Need[]>('/needs/mine'),
+  myNeeds: (cursor?: string | null) => request<Page<Need>>(paged('/needs/mine', cursor)),
+  editNeed: (id: string, body: NeedPatch) => post<Need>(`/needs/${id}`, body, 'PATCH'),
   closeNeed: (id: string) => post<Need>(`/needs/${id}/close`),
-  needsNear: () => request<NearNeed[]>('/needs/near'),
+  reopenNeed: (id: string) => post<Need>(`/needs/${id}/reopen`),
+  needsNear: (cursor?: string | null) => request<Page<NearNeed>>(paged('/needs/near', cursor)),
   needMatches: (id: string) => request<Match[]>(`/needs/${id}/matches`),
 
   createOrder: (listing_id: string, qty: number) =>
     post<OrderDetail>('/orders', { listing_id, qty }),
-  createGroupOrder: (items: { listing_id: string; qty: number }[]) =>
+  // need_id links each order to the need it was suggested for (progress + auto-close).
+  createGroupOrder: (items: { listing_id: string; qty: number; need_id?: string }[]) =>
     post<OrderDetail[]>('/orders/group', { items }),
   myOrders: () => request<Order[]>('/orders'),
   order: (id: string) => request<OrderDetail>(`/orders/${id}`),

@@ -6,6 +6,7 @@ import {
   ApiError,
   KINDS,
   MODES,
+  qtyInput,
   UNITS,
   type Kind,
   type Match,
@@ -17,7 +18,8 @@ import {
 import { useAuth } from '../auth'
 import { MatchCard } from '../components/MatchCard'
 import { digits, fmtTime, fromLocal, toLocal } from '../i18n'
-import { errorBox, input, primaryBtn } from '../ui'
+import { usePaged } from '../paged'
+import { errorBox, input, outlineBtn, primaryBtn } from '../ui'
 
 export function NeedCard({ need: n, children }: { need: Need; children?: ReactNode }) {
   const { t } = useTranslation()
@@ -36,6 +38,16 @@ export function NeedCard({ need: n, children }: { need: Need; children?: ReactNo
       <p className="text-sm text-gray-600">
         {n.transport_modes.map((m) => t(`mode.${m}`)).join(', ')}
       </p>
+      {n.qty_covered > 0 && (
+        <label className="block text-sm text-gray-700">
+          {t('need.covered', {
+            covered: digits(String(n.qty_covered)),
+            total: digits(String(n.quantity)),
+            unit: t(`unit.${n.unit}`),
+          })}
+          <progress className="block w-full accent-green-700" max={n.quantity} value={n.qty_covered} />
+        </label>
+      )}
       {children}
     </article>
   )
@@ -68,7 +80,12 @@ function NeedMatches({ need }: { need: Need }) {
       {open && matches?.length === 0 && <p className="text-gray-600">{t('match.none')}</p>}
       {open &&
         matches?.map((m) => (
-          <MatchCard key={m.parts.map((p) => p.listing_id).join()} match={m} unit={need.unit} />
+          <MatchCard
+            key={m.parts.map((p) => p.listing_id).join()}
+            match={m}
+            unit={need.unit}
+            needId={need.id}
+          />
         ))}
     </div>
   )
@@ -79,9 +96,10 @@ export function Needs() {
   const { user } = useAuth()
   // The assistant can hand over a draft; the user still reviews it and taps "post".
   const draft = (useLocation().state as { needDraft?: NeedDraft } | null)?.needDraft
-  const [needs, setNeeds] = useState<Need[] | null>(null)
+  const { items: needs, error: loadError, reload, more, hasMore } = usePaged(api.myNeeds)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null) // need id the form is editing
 
   const [category, setCategory] = useState<Kind>(draft?.category ?? 'cooked_meal')
   const [what, setWhat] = useState(draft?.what ?? '')
@@ -93,9 +111,7 @@ export function Needs() {
   const [modes, setModes] = useState<Mode[]>(['rickshaw'])
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
-  const load = useCallback(() => {
-    api.myNeeds().then(setNeeds, fail)
-  }, [])
+  const load = useCallback(() => void reload(), [reload])
   useEffect(() => {
     if (user) load()
   }, [user, load])
@@ -106,17 +122,18 @@ export function Needs() {
     e.preventDefault()
     setBusy(true)
     setError(null)
+    const body = {
+      what,
+      quantity: Number(quantity),
+      max_budget_total: Number(budget),
+      window_start: fromLocal(start)!,
+      window_end: fromLocal(end)!,
+      transport_modes: modes,
+    }
     try {
-      await api.createNeed({
-        category,
-        what,
-        quantity: Number(quantity),
-        unit,
-        max_budget_total: Number(budget),
-        window_start: fromLocal(start)!,
-        window_end: fromLocal(end)!,
-        transport_modes: modes,
-      })
+      if (editing) await api.editNeed(editing, body)
+      else await api.createNeed({ ...body, category, unit })
+      setEditing(null)
       setWhat('')
       setQuantity('')
       load()
@@ -129,6 +146,24 @@ export function Needs() {
 
   async function close(id: string) {
     await api.closeNeed(id).then(load, fail)
+  }
+
+  async function reopen(id: string) {
+    await api.reopenNeed(id).then(load, fail)
+  }
+
+  // Load a need into the form above; kind and unit stay (orders already count in that unit).
+  function edit(n: Need) {
+    setEditing(n.id)
+    setCategory(n.category)
+    setWhat(n.what)
+    setQuantity(String(n.quantity))
+    setUnit(n.unit)
+    setBudget(String(n.max_budget_total))
+    setStart(toLocal(n.window_start))
+    setEnd(toLocal(n.window_end))
+    setModes(n.transport_modes)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const label = 'block space-y-2'
@@ -147,7 +182,12 @@ export function Needs() {
           <legend className="mb-2">{t('listing.kind')}</legend>
           {KINDS.map((k) => (
             <label key={k} className="flex flex-1 items-center gap-2 rounded-xl border px-3 py-3">
-              <input type="radio" checked={category === k} onChange={() => setCategory(k)} />
+              <input
+                type="radio"
+                checked={category === k}
+                disabled={editing !== null}
+                onChange={() => setCategory(k)}
+              />
               {t(`kind.${k}`)}
             </label>
           ))}
@@ -168,9 +208,7 @@ export function Needs() {
             <input
               className={input}
               type="number"
-              inputMode="decimal"
-              min="0.1"
-              step="any"
+              {...qtyInput(unit)}
               required
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
@@ -181,6 +219,7 @@ export function Needs() {
             <select
               className={input}
               value={unit}
+              disabled={editing !== null}
               onChange={(e) => setUnit(e.target.value as Unit)}
             >
               {UNITS.map((u) => (
@@ -247,12 +286,22 @@ export function Needs() {
           </p>
         )}
         <button type="submit" className={primaryBtn} disabled={busy || modes.length === 0}>
-          {t('need.post')}
+          {t(editing ? 'need.save' : 'need.post')}
         </button>
+        {editing && (
+          <button type="button" className={outlineBtn} onClick={() => setEditing(null)}>
+            {t('need.cancelEdit')}
+          </button>
+        )}
       </form>
 
       <h3 className="text-lg font-semibold">{t('need.mine')}</h3>
-      {!needs && <p className="text-gray-500">{t('loading')}</p>}
+      {loadError && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${loadError}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
+      {!needs && !loadError && <p className="text-gray-500">{t('loading')}</p>}
       {needs?.length === 0 && <p className="text-gray-600">{t('need.noneMine')}</p>}
       <div className="grid items-start gap-3 lg:grid-cols-2">
         {needs?.map((n) => (
@@ -260,17 +309,36 @@ export function Needs() {
             <p className="text-sm">{t(`needState.${n.state}`)}</p>
             {n.state === 'open' && <NeedMatches need={n} />}
             {n.state === 'open' && (
+              <div className="flex gap-4">
+                <button type="button" onClick={() => edit(n)} className="text-green-800 underline">
+                  {t('need.edit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void close(n.id)}
+                  className="text-red-800 underline"
+                >
+                  {t('need.close')}
+                </button>
+              </div>
+            )}
+            {n.state === 'closed' && new Date(n.window_end) > new Date() && (
               <button
                 type="button"
-                onClick={() => void close(n.id)}
-                className="text-red-800 underline"
+                onClick={() => void reopen(n.id)}
+                className="text-green-800 underline"
               >
-                {t('need.close')}
+                {t('need.reopen')}
               </button>
             )}
           </NeedCard>
         ))}
       </div>
+      {hasMore && (
+        <button type="button" onClick={() => void more()} className={outlineBtn}>
+          {t('showMore')}
+        </button>
+      )}
     </div>
   )
 }

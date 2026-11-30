@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 OrgType = Literal["restaurant", "ngo", "orphanage", "community_kitchen"]
 OrgStatus = Literal["pending", "approved", "rejected", "suspended"]
 DocKind = Literal["trade_licence", "bfsa_reg", "ngo_reg", "social_welfare_reg"]
-DocContentType = Literal["application/pdf", "image/jpeg", "image/png", "image/webp"]
+DocContentType = Literal["application/pdf", "image/jpeg", "image/webp"]
+MAX_DOC_BYTES = 5 * 1024 * 1024
 
 
 class OrgIn(BaseModel):
@@ -19,6 +20,9 @@ class OrgIn(BaseModel):
     lng: float = Field(ge=88.0, le=92.7)
     address: str = Field(min_length=5, max_length=500)
     zone: str | None = Field(default=None, max_length=50)
+    # Normalised in the router so a bad number answers `invalid_phone`, not a generic 422.
+    contact_phone: str = Field(max_length=32)
+    contact_phone_alt: str | None = Field(default=None, max_length=32)
 
 
 class OrgOut(BaseModel):
@@ -32,6 +36,8 @@ class OrgOut(BaseModel):
     lng: float
     address: str
     zone: str | None
+    contact_phone: str | None
+    contact_phone_alt: str | None
     verification_status: OrgStatus
     review_note: str | None
     created_at: datetime
@@ -40,6 +46,7 @@ class OrgOut(BaseModel):
 class DocIn(BaseModel):
     kind: DocKind
     content_type: DocContentType
+    size: int = Field(gt=0, le=MAX_DOC_BYTES)  # signed into the PUT, re-checked on confirm
 
 
 class DocOut(BaseModel):
@@ -70,7 +77,6 @@ class AdminDocOut(DocOut):
 class AdminOrgOut(BaseModel):
     org: OrgOut
     docs: list[AdminDocOut]
-    member_phones: list[str]
 
 
 class ReviewIn(BaseModel):

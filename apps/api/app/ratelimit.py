@@ -28,6 +28,24 @@ def client_ip(scope: Scope) -> str:
     return str(scope["client"][0]) if scope.get("client") else "-"
 
 
+class Throttle:
+    """At most `limit` hits per key in each fixed `seconds` window (same in-memory shortcut as
+    RateLimit above: per instance, bursts can straddle two windows)."""
+
+    def __init__(self, limit: int, seconds: int) -> None:
+        self.limit, self.seconds = limit, seconds
+        self.window = 0
+        self.counts: dict[str, int] = {}
+
+    def hit(self, key: str) -> int | None:
+        """Count a hit; return seconds until the window resets if over the limit, else None."""
+        now = time.monotonic()
+        if (window := int(now // self.seconds)) != self.window:
+            self.window, self.counts = window, {}
+        self.counts[key] = n = self.counts.get(key, 0) + 1
+        return self.seconds - int(now % self.seconds) if n > self.limit else None
+
+
 class RateLimit:
     def __init__(self, app: ASGIApp, per_minute: int, enabled: bool = True) -> None:
         self.app, self.per_minute, self.enabled = app, per_minute, enabled

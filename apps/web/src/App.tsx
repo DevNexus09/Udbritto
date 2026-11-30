@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth } from './auth'
 import { OfflineBanner } from './components/OfflineBanner'
+import { VerifyEmailBanner } from './components/VerifyEmailBanner'
 import { AppLayout } from './layout'
 import { Home } from './routes/Home'
 import { Login } from './routes/Login'
@@ -28,6 +29,10 @@ const AdminInvoices = page(() => import('./routes/AdminInvoices'), 'AdminInvoice
 const AdminMetrics = page(() => import('./routes/AdminMetrics'), 'AdminMetrics')
 const Impact = page(() => import('./routes/Impact'), 'Impact')
 const Account = page(() => import('./routes/Account'), 'Account')
+const Signup = page(() => import('./routes/Signup'), 'Signup')
+const ForgotPassword = page(() => import('./routes/ForgotPassword'), 'ForgotPassword')
+const ResetPassword = page(() => import('./routes/ResetPassword'), 'ResetPassword')
+const VerifyEmail = page(() => import('./routes/VerifyEmail'), 'VerifyEmail')
 const Privacy = page(() => import('./routes/Legal'), 'Privacy')
 const Terms = page(() => import('./routes/Legal'), 'Terms')
 const AssistantChat = lazy(() =>
@@ -63,11 +68,16 @@ function Shell() {
   return (
     <AppLayout>
       <OfflineBanner />
+      {ready && <VerifyEmailBanner />}
       {ready ? (
         <Suspense fallback={<p className="text-gray-500">{t('loading')}</p>}>
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/signup" element={<Signup />} />
+            <Route path="/forgot" element={<ForgotPassword />} />
+            <Route path="/reset" element={<ResetPassword />} />
+            <Route path="/verify" element={<VerifyEmail />} />
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="/admin/orgs/:id" element={<AdminOrg />} />

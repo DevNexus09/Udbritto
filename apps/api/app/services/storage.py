@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
@@ -78,3 +79,16 @@ async def confirm(bucket: str, key: str, max_bytes: int, types: set[str]) -> Non
 
     if not await asyncio.to_thread(check):
         raise HTTPException(400, "upload_invalid")
+
+
+def list_objects(bucket: str, prefix: str) -> list[tuple[str, datetime]]:
+    """(key, last_modified) of every object under `prefix`. Blocking: run in a thread."""
+    pages = _client().get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
+    return [(o["Key"], o["LastModified"]) for page in pages for o in page.get("Contents", [])]
+
+
+def delete_objects(bucket: str, keys: list[str]) -> None:
+    """Blocking: run in a thread."""
+    for i in range(0, len(keys), 1000):  # S3/R2 batch limit
+        chunk = [{"Key": k} for k in keys[i : i + 1000]]
+        _client().delete_objects(Bucket=bucket, Delete={"Objects": chunk, "Quiet": True})

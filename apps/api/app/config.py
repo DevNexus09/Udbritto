@@ -22,17 +22,12 @@ class Settings(BaseSettings):
     otp_minutes: int = 5
     otp_max_attempts: int = 5
     otp_sends_per_phone_per_15min: int = 3
-    otp_sends_per_ip_per_hour: int = 20
 
     sms_backend: Literal["console"] = "console"
     # Transactional email (services/email.py). console = log only (dev/test).
     email_backend: Literal["console", "resend"] = "console"
     email_from: str = "Udbritto <no-reply@udbritto.invalid>"
     resend_api_key: str = ""
-
-    # shortcut: admins are an env list of E.164 phones, not a table. Move to a table if the
-    # admin team grows past a handful or needs self-service.
-    admin_phones: list[str] = []
 
     # Cloudflare R2 (S3 API). Docs bucket: private, CORS allowing PUT from the web app.
     r2_account_id: str = "dev"
@@ -58,6 +53,13 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     openrouter_api_key: str = ""
     assistant_messages_per_user_per_day: int = 40
+
+    # Road km (straight line x 1.4). Matching/alerts vs browse and "needs near me".
+    match_radius_km: float = Field(default=5, gt=0, le=50)
+    browse_radius_km: float = Field(default=15, gt=0, le=100)
+    # Where viewers without an approved org may browse: [min_lat, min_lng, max_lat, max_lng].
+    # Env as JSON, e.g. PILOT_BBOX=[23.70,90.35,23.90,90.45]. Default: greater Dhaka.
+    pilot_bbox: tuple[float, float, float, float] = (23.65, 90.30, 23.95, 90.55)
 
     @field_validator("copilot_llm_answer_routes")
     @classmethod
@@ -89,6 +91,7 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 300  # per client IP, all routes  # empty: error reporting off
 
     cors_origins: list[str] = ["http://localhost:5173"]
+    web_url: str = "http://localhost:5173"  # links in emails (verify, reset) point here
     # API and web app must share a site (e.g. api.udbritto.com + app.udbritto.com) for Lax.
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict"] = "lax"
@@ -113,6 +116,10 @@ def check_prod(s: Settings) -> None:
             "CORS_ORIGINS must list only the production web origin",
         ),
         (s.email_backend == "console", "EMAIL_BACKEND must not be console"),
+        (
+            "localhost" in s.web_url or not s.web_url.startswith("https://"),
+            "WEB_URL: https prod URL",
+        ),
         (s.email_backend == "resend" and not s.resend_api_key, "Set RESEND_API_KEY"),
         (not s.sentry_dsn, "Set SENTRY_DSN"),
         (

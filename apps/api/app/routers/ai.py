@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 import anthropic
@@ -36,6 +37,8 @@ async def parse(
     db: AsyncSession = Depends(get_session),
 ) -> ParseOut:
     now = datetime.now(UTC)
+    # Count and insert under a per-org lock, so parallel parses can't both see "29 used".
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"ai_parse:{org.id}"))))
     used = await db.scalar(
         select(func.count()).where(
             AuditLog.action == "ai.parse_listing",
@@ -44,7 +47,7 @@ async def parse(
         )
     )
     if (used or 0) >= get_settings().ai_parses_per_org_per_day:
-        raise HTTPException(429, "too_many_requests")
+        raise HTTPException(429, "ai_quota")
     # Count the attempt before calling: failed calls cost money too.
     log = AuditLog(actor_id=user.id, action="ai.parse_listing", entity_id=str(org.id), detail={})
     db.add(log)
@@ -55,7 +58,8 @@ async def parse(
     except (ParseError, anthropic.AnthropicError) as e:  # refusal, outage, no key, rate limit
         raise HTTPException(502, "ai_failed") from e
     draft, cap, clamped = apply_safety(draft, await load_hours(db), now)
-    # Raw text + draft kept for prompt/eval review (PLAN §4).
-    log.detail = {"text": body.text, "draft": draft.model_dump(mode="json")}
+    # Draft kept for the AI edit rate; the raw text only as a fingerprint (privacy).
+    digest = hashlib.sha256(body.text.encode()).hexdigest()
+    log.detail = {"chars": len(body.text), "sha256": digest, "draft": draft.model_dump(mode="json")}
     await db.commit()
     return ParseOut(parse_id=log.id, draft=draft, cap=cap, clamped=clamped)

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -25,9 +26,11 @@ Party = Literal["donor", "recipient"]
 Side = Literal["donor", "recipient", "admin"]
 
 
+# Quantities here are checked against the listing's unit in the router (check_qty).
 class OrderIn(BaseModel):
     listing_id: uuid.UUID
-    qty: float = Field(gt=0, le=100_000)
+    qty: Decimal
+    need_id: uuid.UUID | None = None  # the caller's open need this order is for
 
 
 class GroupOrderIn(BaseModel):
@@ -37,7 +40,7 @@ class GroupOrderIn(BaseModel):
 
 
 class AcceptIn(BaseModel):
-    qty: float = Field(gt=0, le=100_000)  # may be less than requested
+    qty: Decimal  # may be less than requested
 
 
 class ReasonIn(BaseModel):
@@ -60,7 +63,7 @@ class TransportAcceptIn(BaseModel):
 
 
 class ReceiveIn(BaseModel):
-    qty_received: float = Field(ge=0, le=100_000)
+    qty_received: Decimal
     condition: Condition
     photo: str | None = Field(default=None, max_length=200)
 
@@ -68,7 +71,7 @@ class ReceiveIn(BaseModel):
 class ResolveIn(BaseModel):
     note: str = Field(min_length=2, max_length=1000)
     # What the seller may bill for. Default: the received quantity. 0 for food that was unsafe.
-    billable_qty: float | None = Field(default=None, ge=0, le=100_000)
+    billable_qty: Decimal | None = None
 
 
 class MessageIn(BaseModel):
@@ -101,6 +104,7 @@ class OrderOut(BaseModel):
     group_id: uuid.UUID | None
     side: Side  # the caller's role in this order
     status: OrderStatus
+    need_id: uuid.UUID | None
     qty_requested: float
     qty_accepted: float | None
     unit_price: int

@@ -5,8 +5,9 @@ import { api, ApiError, type Match } from '../api/client'
 import { digits, fmtTime } from '../i18n'
 import { errorBox } from '../ui'
 
-/** One suggested match: a single offer or a two-restaurant split pickup, requested in one tap. */
-export function MatchCard({ match: m, unit }: { match: Match; unit: string }) {
+/** One suggested match: a single offer or a two-restaurant split pickup, requested in one tap.
+ * `needId` links the orders to that need, so they count towards it. */
+export function MatchCard({ match: m, unit, needId }: { match: Match; unit: string; needId?: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
@@ -18,7 +19,7 @@ export function MatchCard({ match: m, unit }: { match: Match; unit: string }) {
     setError(null)
     try {
       const orders = await api.createGroupOrder(
-        m.parts.map((p) => ({ listing_id: p.listing_id, qty: p.qty })),
+        m.parts.map((p) => ({ listing_id: p.listing_id, qty: p.qty, need_id: needId })),
       )
       navigate(orders.length === 1 ? `/orders/${orders[0].id}` : '/orders')
     } catch (e) {
@@ -29,8 +30,11 @@ export function MatchCard({ match: m, unit }: { match: Match; unit: string }) {
 
   return (
     <article className="space-y-2 rounded-xl border border-green-200 bg-green-50/40 p-3">
-      {m.parts.length > 1 && (
-        <p className="text-sm font-semibold text-green-900">{t('match.split')}</p>
+      {m.kind === 'pair' && <p className="text-sm font-semibold text-green-900">{t('match.split')}</p>}
+      {m.kind === 'partial' && (
+        <p className="text-sm font-semibold text-amber-800">
+          {t('match.partial', { pct: digits(String(m.coverage_pct)) })}
+        </p>
       )}
       {m.parts.map((p) => (
         <div key={p.listing_id} className="text-sm">

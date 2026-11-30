@@ -66,11 +66,11 @@ def meal(**over: object) -> dict[str, object]:
 
 
 @pytest.fixture
-async def orgs(client: AsyncClient, sms: list[tuple[str, str]]) -> dict[str, dict[str, str]]:
-    admin = await login(client, sms, ADMIN)
-    rest = await login(client, sms, "01722222222")
-    ngo = await login(client, sms, "01733333333")
-    rest2 = await login(client, sms, "01744444444")
+async def orgs(client: AsyncClient) -> dict[str, dict[str, str]]:
+    admin = await login(client, ADMIN)
+    rest = await login(client, "01722222222")
+    ngo = await login(client, "01733333333")
+    rest2 = await login(client, "01744444444")
     for h, body in ((rest, RESTAURANT), (ngo, NGO), (rest2, RESTAURANT)):
         assert await review(client, admin, await signup(client, h, body), "approve") == 200
     return {"admin": admin, "rest": rest, "ngo": ngo, "rest2": rest2}
@@ -119,11 +119,11 @@ async def test_admin_edits_rule(client: AsyncClient, orgs: dict[str, dict[str, s
 
 
 async def test_only_approved_restaurants_post(
-    client: AsyncClient, sms: list[tuple[str, str]], orgs: dict[str, dict[str, str]]
+    client: AsyncClient, orgs: dict[str, dict[str, str]]
 ) -> None:
     r = await client.post("/api/listings", json=meal(), headers=orgs["ngo"])
     assert r.json()["detail"] == "restaurant_only"
-    pending = await login(client, sms, "01755555555")
+    pending = await login(client, "01755555555")
     await signup(client, pending, RESTAURANT)
     r = await client.post("/api/listings", json=meal(), headers=pending)
     assert r.json()["detail"] == "org_not_verified"
@@ -136,16 +136,16 @@ async def test_browse_hides_expired_and_ineligible(
     assert r.status_code == 201, r.text
     lid = r.json()["id"]
 
-    browse = (await client.get("/api/listings", headers=orgs["ngo"])).json()
+    browse = (await client.get("/api/listings", headers=orgs["ngo"])).json()["items"]
     assert [x["id"] for x in browse] == [lid]
     assert browse[0]["org_name_bn"] == RESTAURANT["name_bn"]
     # cooked meals are for NGOs/kitchens only
-    assert (await client.get("/api/listings", headers=orgs["rest2"])).json() == []
+    assert (await client.get("/api/listings", headers=orgs["rest2"])).json()["items"] == []
 
     past = datetime.now(UTC) - timedelta(minutes=1)
     await db.execute(update(Listing).where(Listing.id == lid).values(deadline=past))
     await db.commit()
-    assert (await client.get("/api/listings", headers=orgs["ngo"])).json() == []
+    assert (await client.get("/api/listings", headers=orgs["ngo"])).json()["items"] == []
     mine = (await client.get("/api/listings/mine", headers=orgs["rest"])).json()
     assert mine[0]["state"] == "expired"
     r = await client.post(f"/api/listings/{lid}/withdraw", headers=orgs["rest"])
@@ -171,4 +171,4 @@ async def test_edit_and_withdraw(
 
     r = await client.post(f"/api/listings/{lid}/withdraw", headers=orgs["rest"])
     assert r.json()["state"] == "withdrawn"
-    assert (await client.get("/api/listings", headers=orgs["ngo"])).json() == []
+    assert (await client.get("/api/listings", headers=orgs["ngo"])).json()["items"] == []

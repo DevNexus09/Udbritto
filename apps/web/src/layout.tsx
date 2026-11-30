@@ -4,7 +4,6 @@ import { Link, NavLink, useLocation } from 'react-router'
 import { api, type Me } from './api/client'
 import { useAuth } from './auth'
 import { Bell } from './components/Bell'
-import { digits } from './i18n'
 import { LangToggle } from './LangToggle'
 import { Icon, type IconName } from './components/Icon'
 import { card } from './ui'
@@ -103,7 +102,7 @@ function SideNav({ me, onNavigate }: { me: Me | null; onNavigate?: () => void })
         )}
         <NavLink to="/account" className={linkCls} onClick={onNavigate}>
           <Icon name="user" />
-          <span className="truncate">{user ? digits(user.phone) : t('account.title')}</span>
+          <span className="truncate">{user ? `@${user.username}` : t('account.title')}</span>
         </NavLink>
         <button
           type="button"

@@ -13,6 +13,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal
@@ -26,7 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Listing, Order, Org, User
 from app.services.listing_parser import ParseError, apply_safety, parse_listing
-from app.services.matching import RADIUS_KM, NeedSpec, Offer, match
+from app.services.matching import NeedSpec, match
+from app.services.needs import to_offer
 from app.services.safety_rules import DHAKA, load_hours
 from app.services.transport import DEFAULT_RATES, load_rates, near
 
@@ -129,30 +131,19 @@ class Tools:
                 Listing.unit == unit,
                 Listing.org_id != org.id,
                 Org.verification_status == "approved",
-                near(org.lat, org.lng, RADIUS_KM),
+                near(org.lat, org.lng, get_settings().match_radius_km),
             )
             .limit(500)
         )
-        offers = [
-            Offer(
-                li.id,
-                li.title_bn,
-                o.name_bn,
-                o.lat,
-                o.lng,
-                li.qty_remaining,
-                li.price_per_unit,
-                li.deadline,
-            )
-            for li, o in (await self.db.execute(q)).all()
-        ]
+        offers = [to_offer(li, o) for li, o in (await self.db.execute(q)).all()]
         spec = NeedSpec(
-            quantity=quantity,
+            quantity=Decimal(str(quantity)),
             budget=max_budget_total,
             window_end=self.now + timedelta(hours=4),
             modes=list(DEFAULT_RATES),
             lat=org.lat,
             lng=org.lng,
+            radius_km=get_settings().match_radius_km,
         )
         matches = [
             m.model_dump(mode="json")
@@ -182,7 +173,7 @@ class Tools:
                 "title": li.title_bn,
                 "side": "recipient" if o.recipient_org_id == self.user.org_id else "donor",
                 "status": o.status,
-                "qty": o.qty_accepted or o.qty_requested,
+                "qty": float(o.qty_accepted or o.qty_requested),
                 "unit": li.unit,
                 "deadline": li.deadline.astimezone(DHAKA).isoformat(),
             }
@@ -208,7 +199,7 @@ class Tools:
                 "status": "expired"
                 if li.status == "active" and li.deadline <= self.now
                 else li.status,
-                "qty_remaining": li.qty_remaining,
+                "qty_remaining": float(li.qty_remaining),
                 "unit": li.unit,
                 "price_per_unit": li.price_per_unit,
                 "deadline": li.deadline.astimezone(DHAKA).isoformat(),

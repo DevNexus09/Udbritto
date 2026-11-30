@@ -5,6 +5,7 @@ import {
   api,
   ApiError,
   KINDS,
+  qtyInput,
   UNITS,
   type Allergen,
   type Kind,
@@ -179,9 +180,7 @@ export function ListingForm({
           <input
             className={`${input} ${mark('quantity')}`}
             type="number"
-            inputMode="decimal"
-            min="0.1"
-            step="any"
+            {...qtyInput(unit)}
             required
             value={quantity}
             onChange={(e) => setQuantity(e.target.value)}

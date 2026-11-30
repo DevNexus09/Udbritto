@@ -26,7 +26,11 @@ export function MyListings() {
   async function withdraw(id: string) {
     if (!confirm(t('listing.withdrawConfirm'))) return
     try {
-      await api.withdrawListing(id)
+      await api.withdrawListing(id).catch(async (e: unknown) => {
+        // Accepted orders are cancelled only on a second, explicit yes.
+        if (!(e instanceof ApiError && e.code === 'listing_has_active_orders')) throw e
+        if (confirm(t('listing.withdrawForceConfirm'))) await api.withdrawListing(id, true)
+      })
       load()
     } catch (e) {
       setError(e instanceof ApiError ? e.code : 'unknown')

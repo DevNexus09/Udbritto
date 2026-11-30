@@ -1,23 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, type NearNeed } from '../api/client'
+import { api } from '../api/client'
 import { useAuth } from '../auth'
 import { digits } from '../i18n'
-import { errorBox } from '../ui'
+import { usePaged } from '../paged'
+import { errorBox, outlineBtn } from '../ui'
 import { NeedCard } from './Needs'
 
 // Restaurants: open needs from verified orgs nearby, nearest first.
 export function NeedsNear() {
   const { t } = useTranslation()
   const { user } = useAuth()
-  const [needs, setNeeds] = useState<NearNeed[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { items: needs, error, reload, more, hasMore } = usePaged(api.needsNear)
 
   useEffect(() => {
-    if (user)
-      api.needsNear().then(setNeeds, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
-  }, [user])
+    if (user) void reload()
+  }, [user, reload])
 
   if (!user) return <Navigate to="/login" replace />
   return (
@@ -43,9 +42,21 @@ export function NeedsNear() {
               {n.org_name_bn}
               {n.zone && ` · ${n.zone}`} · {t('browse.km', { km: digits(String(n.distance_km)) })}
             </p>
+            <Link
+              to="/listings/new"
+              state={{ offerFor: n }}
+              className="inline-block font-semibold text-green-800 underline"
+            >
+              {t('need.offer')}
+            </Link>
           </NeedCard>
         ))}
       </div>
+      {hasMore && (
+        <button type="button" onClick={() => void more()} className={outlineBtn}>
+          {t('showMore')}
+        </button>
+      )}
     </div>
   )
 }

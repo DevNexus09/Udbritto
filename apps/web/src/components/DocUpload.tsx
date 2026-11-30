@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { api, ApiError, DOC_KINDS, type DocKind } from '../api/client'
 import { errorBox, input, primaryBtn } from '../ui'
 
-const MAX_BYTES = 10 * 1024 * 1024 // the presigned PUT can't enforce size, so check here
-const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp'
+const MAX_BYTES = 5 * 1024 * 1024 // same limits as the API; checked here to fail fast
+const ACCEPT = 'application/pdf,image/jpeg,image/webp'
 
 export function DocUpload({ onUploaded }: { onUploaded: () => void }) {
   const { t } = useTranslation()

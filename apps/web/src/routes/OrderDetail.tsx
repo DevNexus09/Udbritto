@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useParams } from 'react-router'
 import {
   api,
+  qtyInput,
   ApiError,
   CONDITIONS,
   DELIVERY_MODES,
@@ -195,10 +196,8 @@ export function OrderDetail() {
           <input
             className={input}
             type="number"
-            inputMode="decimal"
-            min="0.1"
+            {...qtyInput(o.unit)}
             max={o.qty_requested}
-            step="any"
             required
             value={qty}
             onChange={(e) => setQty(e.target.value)}
@@ -345,10 +344,9 @@ export function OrderDetail() {
           <input
             className={input}
             type="number"
-            inputMode="decimal"
-            min="0"
+            {...qtyInput(o.unit)}
+            min={0}
             max={o.qty_accepted ?? undefined}
-            step="any"
             required
             value={received}
             onChange={(e) => setReceived(e.target.value)}
@@ -423,10 +421,9 @@ export function OrderDetail() {
             <input
               className={input}
               type="number"
-              inputMode="decimal"
+              {...qtyInput(o.unit)}
               min={0}
               max={o.qty_received ?? undefined}
-              step="any"
               placeholder={digits(String(o.qty_received ?? 0))}
               value={billable}
               onChange={(e) => setBillable(e.target.value)}

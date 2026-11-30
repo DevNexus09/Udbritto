@@ -9,17 +9,18 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 
 import requests
 from pywebpush import WebPushException, webpush  # type: ignore[import-untyped]
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import Listing, Need, Notification, Org, PushSubscription, User
-from app.services.matching import RADIUS_KM, NeedSpec, Offer, match
+from app.services.matching import match
+from app.services.needs import to_offer, to_spec
 from app.services.transport import load_rates, near
 
 log = logging.getLogger(__name__)
@@ -28,8 +29,10 @@ NotificationType = Literal[
     "order_requested",
     "order_accepted",
     "transport_proposed",
+    "order_cancelled",
     "deadline_soon",
     "need_match",
+    "need_fulfilled",
     "verification",
 ]
 TYPES: tuple[str, ...] = get_args(NotificationType)
@@ -49,6 +52,10 @@ TEXT: dict[str, dict[str, tuple[str, str]]] = {
         "bn": ("পরিবহনের প্রস্তাব", '{org} "{title}"-এর জন্য পরিবহনের প্রস্তাব দিয়েছে'),
         "en": ("Transport proposed", '{org} proposed transport for "{title}"'),
     },
+    "order_cancelled": {
+        "bn": ("অর্ডার বাতিল", '{org} "{title}" অর্ডারটি বাতিল করেছে'),
+        "en": ("Order cancelled", '{org} cancelled the order for "{title}"'),
+    },
     "deadline_soon": {
         "bn": ("আর ৩০ মিনিট", '"{title}" নেওয়ার সময় প্রায় শেষ'),
         "en": ("30 minutes left", 'The pickup deadline for "{title}" is close'),
@@ -56,6 +63,10 @@ TEXT: dict[str, dict[str, tuple[str, str]]] = {
     "need_match": {
         "bn": ("আপনার চাহিদার মতো অফার", '{org}: "{title}"'),
         "en": ("An offer matches your need", '{org}: "{title}"'),
+    },
+    "need_fulfilled": {
+        "bn": ("চাহিদা পূরণ হয়েছে", '"{what}"-এর পুরো পরিমাণ নিশ্চিত হয়েছে'),
+        "en": ("Need covered", 'Orders now cover all of "{what}"'),
     },
     "verification": {
         "bn": ("যাচাইয়ের ফল", "{status}"),
@@ -78,7 +89,7 @@ def render(type_: str, payload: dict[str, Any], lang: str) -> tuple[str, str, st
         params["status"] = VERIFY.get(params["status"], {}).get(lang, params["status"])
     if "order_id" in payload:
         url = f"/orders/{payload['order_id']}"
-    elif type_ == "need_match":
+    elif type_ in ("need_match", "need_fulfilled"):
         url = "/needs"
     else:
         url = "/"
@@ -138,13 +149,15 @@ async def notify(
     await _push(db, [u for u in users if type_ not in u.muted], type_, payload)
 
 
-async def alert_needs(db: AsyncSession, listing: Listing, donor: Org) -> None:
-    """New listing -> open needs nearby that it could fill (PLAN §5.5).
+ALERT_EVERY = timedelta(minutes=30)  # at most one need_match alert per need
 
-    shortcut: only needs this listing covers on its own; pairs with other listings show up in
-    the need's own suggestions. Widen if recipients miss split offers.
-    """
+
+async def alert_needs(db: AsyncSession, listing: Listing, donor: Org) -> None:
+    """New listing -> open needs nearby that it fills, alone or with one other listing as a
+    split pickup (PLAN M5). Throttled per need."""
     now = datetime.now(UTC)
+    radius = get_settings().match_radius_km
+    fresh = or_(Need.alerted_at.is_(None), Need.alerted_at < now - ALERT_EVERY)
     q = (
         select(Need, Org)
         .join(Org, Org.id == Need.org_id)
@@ -154,43 +167,58 @@ async def alert_needs(db: AsyncSession, listing: Listing, donor: Org) -> None:
             Need.category == listing.kind,  # restaurant needs are ingredient-only (needs router)
             Need.unit == listing.unit,
             Need.org_id != donor.id,
+            fresh,
             Org.verification_status == "approved",
-            near(donor.lat, donor.lng, RADIUS_KM),
+            near(donor.lat, donor.lng, radius),
         )
         .limit(200)
     )
     rows = (await db.execute(q)).all()
     if not rows:
         return
-    rates = await load_rates(db)
-    offer = Offer(
-        listing_id=listing.id,
-        title_bn=listing.title_bn,
-        org_name_bn=donor.name_bn,
-        lat=donor.lat,
-        lng=donor.lng,
-        qty=listing.qty_remaining,
-        unit_price=listing.price_per_unit,
-        deadline=listing.deadline,
+    # Partners for a split pickup: both stops sit within `radius` of the need, so within 2x of us.
+    q2 = (
+        select(Listing, Org)
+        .join(Org, Org.id == Listing.org_id)
+        .where(
+            Listing.status == "active",
+            Listing.deadline > now,
+            Listing.qty_remaining > 0,
+            Listing.kind == listing.kind,
+            Listing.unit == listing.unit,
+            Listing.id != listing.id,
+            Org.verification_status == "approved",
+            near(donor.lat, donor.lng, 2 * radius),
+        )
+        .limit(200)
     )
-    orgs = {
-        need.org_id
-        for need, o in rows
-        if match(
-            NeedSpec(
-                quantity=need.quantity,
-                budget=need.max_budget_total,
-                window_end=need.window_end,
-                modes=need.transport_modes,
-                lat=o.lat,
-                lng=o.lng,
-            ),
-            [offer],
-            rates,
-            now,
-        )
-    }
-    if orgs:
-        await notify(
-            db, list(orgs), "need_match", {"org": donor.name_bn, "title": listing.title_bn}
-        )
+    partners = [(to_offer(li, o), li.org_id) for li, o in (await db.execute(q2)).all()]
+    rates = await load_rates(db)
+    offer = to_offer(listing, donor)
+    hits: dict[str, set[uuid.UUID]] = {"single": set(), "pair": set()}  # kind -> need ids
+    owner = {}
+    for need, o in rows:
+        others = [p for p, org_id in partners if org_id != need.org_id]
+        for m in match(to_spec(need, o), [offer, *others], rates, now):
+            if m.kind != "partial" and any(p.listing_id == listing.id for p in m.parts):
+                hits[m.kind].add(need.id)
+                owner[need.id] = need.org_id
+                break
+    if not owner:
+        return
+    # Claimed in one UPDATE, so two listings posted together can't both alert the same need.
+    claimed = set(
+        (
+            await db.scalars(
+                update(Need)
+                .where(Need.id.in_(owner), fresh)
+                .values(alerted_at=now)
+                .returning(Need.id)
+            )
+        ).all()
+    )
+    await db.commit()
+    for kind, ids in hits.items():
+        if orgs := {owner[i] for i in ids & claimed}:
+            payload = {"org": donor.name_bn, "title": listing.title_bn, "kind": kind}
+            await notify(db, list(orgs), "need_match", payload)

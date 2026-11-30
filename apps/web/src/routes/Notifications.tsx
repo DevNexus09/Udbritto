@@ -60,7 +60,7 @@ export function Notifications() {
         <button
           type="button"
           className={primaryBtn}
-          onClick={() => void enablePush().then(setPush, fail)}
+          onClick={() => void enablePush(user.id).then(setPush, fail)}
         >
           {t('notif.enablePush')}
         </button>
