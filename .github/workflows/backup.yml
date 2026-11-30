@@ -4,11 +4,14 @@
 # read-only role), R2_ACCOUNT_ID, R2_BACKUP_ACCESS_KEY_ID, R2_BACKUP_SECRET_ACCESS_KEY (a token
 # scoped to the backup bucket only); variables R2_BACKUP_BUCKET (private, no public access) and
 # BACKUP_ENABLED=true once those exist.
+# Weekly docs mirror also needs R2_DOCS_READ_ACCESS_KEY_ID / R2_DOCS_READ_SECRET_ACCESS_KEY (a
+# read-only token for the docs bucket) and variable R2_DOCS_BUCKET.
+# Any failure opens a GitHub issue, which emails everyone watching the repo (admins: Watch → All).
 name: Backup
 on:
   schedule:
     - cron: "30 20 * * *" # 02:30 Dhaka, nightly
-    - cron: "0 22 * * 0" # Monday 04:00 Dhaka, restore drill
+    - cron: "0 22 * * 0" # Monday 04:00 Dhaka, restore drill + docs mirror
   workflow_dispatch:
     inputs:
       drill:
@@ -89,3 +92,33 @@ jobs:
             -c "SELECT (SELECT count(*) FROM orgs) > 0 AND (SELECT count(*) FROM users) > 0" \
             | grep -qx t
           echo "Restore drill passed"
+
+  docs-backup:
+    # Mirror of the private verification-docs bucket, so losing that bucket isn't losing the docs.
+    # --delete: a doc removed for a privacy request leaves the mirror within a week too.
+    if: vars.BACKUP_ENABLED == 'true' && (github.event.schedule == '0 22 * * 0' || (github.event_name == 'workflow_dispatch' && inputs.drill))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the docs bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_DOCS_READ_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_DOCS_READ_SECRET_ACCESS_KEY }}
+        run: aws s3 sync "s3://${{ vars.R2_DOCS_BUCKET }}" docs --endpoint-url "$R2" --only-show-errors
+      - name: Mirror into the backup bucket
+        run: aws s3 sync docs "s3://$BUCKET/docs/" --delete --endpoint-url "$R2" --only-show-errors
+
+  notify-failure:
+    needs: [backup, restore-drill, docs-backup]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue (emails repo watchers)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "${{ github.repository }}" \
+            --title "Backup workflow failed ($(date -u +%F))" \
+            --body "A backup, restore drill or docs mirror failed: $RUN. Backups can't be trusted until this is fixed (docs/RUNBOOK.md, Backups and restore)."

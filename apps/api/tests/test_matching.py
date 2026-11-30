@@ -104,7 +104,7 @@ async def test_split_pickup_end_to_end(client: AsyncClient, orgs: dict[str, H]) 
         assert r.json()["status"] == "accepted"
         proposal = {"mode": "rider", "cost": 100}
         await client.post(f"/api/orders/{oid}/transport", json=proposal, headers=ngo)
-        await client.post(f"/api/orders/{oid}/transport/accept", headers=donor)
+        await client.post(f"/api/orders/{oid}/transport/accept", json={"version": 1}, headers=donor)
         assert (await client.post(f"/api/orders/{oid}/ready", headers=donor)).status_code == 200
         assert (await client.post(f"/api/orders/{oid}/picked-up", headers=ngo)).status_code == 200
         got = {"qty_received": o["qty_requested"], "condition": "ok"}

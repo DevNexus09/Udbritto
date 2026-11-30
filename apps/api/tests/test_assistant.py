@@ -1,8 +1,11 @@
+import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -10,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import Org, User
-from app.services.assistant import Tools, history_params
+from app.services.assistant import LLMError, Tools, chat, history_params, routes
 from tests.test_orders import H, orgs, post_listing  # noqa: F401  (orgs is a fixture)
 from tests.test_orgs import login
 
@@ -67,6 +70,54 @@ async def test_tools_never_cross_orgs(
     assert await nobody.get_my_orders() == "The user has no organisation yet."
 
 
+async def test_chat_falls_back_through_routes_and_runs_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        get_settings(),
+        "copilot_llm_answer_routes",
+        "gemini:g-down, openrouter:nvidia/x:free, gemini:g-last",
+    )
+    assert routes() == [("gemini", "g-down"), ("openrouter", "nvidia/x:free"), ("gemini", "g-last")]
+    tried: list[str] = []
+    args = {
+        "category": "cooked_meal",
+        "what": "৫০ জনের খাবার",
+        "quantity": 50,
+        "unit": "portion",
+        "max_budget_total": 0,
+        "hours_from_now": 3,
+    }
+
+    async def fake_post(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        tried.append(model)
+        if model == "g-down":
+            raise httpx.ConnectError("down")
+        if body["messages"][-1]["role"] == "user":
+            fn = {"name": "draft_need", "arguments": json.dumps(args)}
+            call = {"id": "c1", "type": "function", "function": fn}
+            return {
+                "finish_reason": "tool_calls",
+                "message": {"content": None, "tool_calls": [call]},
+            }
+        assert body["messages"][-1]["tool_call_id"] == "c1"
+        return {"finish_reason": "stop", "message": {"content": "খসড়া তৈরি।"}}
+
+    monkeypatch.setattr("app.services.assistant._post", fake_post)
+    tools = Tools(None, None, None, datetime.now(UTC))  # type: ignore[arg-type]
+    events = [e async for e in chat(tools, [{"role": "user", "content": "খাবার চাই"}])]
+    assert [e["type"] for e in events] == ["card", "text"]
+    assert events[0]["card"]["draft"]["quantity"] == 50
+    assert tried == ["g-down", "nvidia/x:free", "g-down", "nvidia/x:free"]
+
+    async def all_down(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr("app.services.assistant._post", all_down)
+    with pytest.raises(LLMError):
+        _ = [e async for e in chat(tools, [{"role": "user", "content": "x"}])]
+
+
 def test_history_starts_with_user() -> None:
     rows = [("assistant", "a0"), ("user", "u1"), ("assistant", "a1")]
     assert history_params(rows, "u2") == [
@@ -82,7 +133,7 @@ async def test_chat_streams_and_limits(
     seen: list[list[dict[str, Any]]] = []
 
     async def fake_chat(
-        tools: Tools, messages: list[dict[str, Any]]
+        tools: Tools, messages: list[dict[str, Any]], *_: object
     ) -> AsyncIterator[dict[str, Any]]:
         seen.append(messages)
         yield {"type": "text", "text": "হ্যাঁ, "}
@@ -107,3 +158,57 @@ async def test_chat_streams_and_limits(
     r = await client.post("/api/assistant/chat", json={"text": "৩"}, headers=h)
     assert r.status_code == 429
     assert (await client.post("/api/assistant/chat", json={"text": "x"})).status_code == 401
+
+
+def _tool_call(name: str = "get_rules", args: str = "{}") -> dict[str, Any]:
+    call = {"id": "c1", "type": "function", "function": {"name": name, "arguments": args}}
+    return {"finish_reason": "tool_calls", "message": {"content": None, "tool_calls": [call]}}
+
+
+async def test_chat_ends_with_ai_failed_when_routes_hang(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Scaled-down clock: 3 routes × 0.05 s each would run past the 0.12 s chat deadline.
+    monkeypatch.setattr("app.services.assistant.ROUTE_TIMEOUT", 0.05)
+    monkeypatch.setattr("app.services.assistant.CHAT_DEADLINE", 0.12)
+    monkeypatch.setattr(get_settings(), "copilot_llm_answer_routes", "gemini:a,gemini:b,gemini:c")
+
+    async def hang(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(60)
+        raise AssertionError
+
+    monkeypatch.setattr("app.services.assistant._post", hang)
+    tools = Tools(None, None, None, datetime.now(UTC))  # type: ignore[arg-type]
+    start = time.monotonic()
+    events = [e async for e in chat(tools, [{"role": "user", "content": "x"}])]
+    assert events == [{"type": "error", "code": "ai_failed"}]
+    assert time.monotonic() - start < 0.12 + 0.05
+
+
+async def test_chat_stops_on_disconnect_and_hides_tool_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    async def loop_forever(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        bodies.append(json.loads(json.dumps(body)))
+        return _tool_call()
+
+    async def get_rules(self: Tools) -> str:  # tool name comes from the function name
+        raise RuntimeError("secret internals: +8801711111111")
+
+    monkeypatch.setattr("app.services.assistant._post", loop_forever)
+    monkeypatch.setattr(Tools, "get_rules", get_rules)
+    tools = Tools(None, None, None, datetime.now(UTC))  # type: ignore[arg-type]
+
+    # Never disconnects: the model keeps calling tools until MAX_ROUNDS, then ai_failed.
+    events = [e async for e in chat(tools, [{"role": "user", "content": "x"}])]
+    assert events == [{"type": "error", "code": "ai_failed"}]
+    assert bodies[1]["messages"][-1]["content"] == "tool_error"
+    assert "secret" not in json.dumps(bodies[1:])
+
+    bodies.clear()
+
+    async def gone() -> bool:
+        return True
+
+    events = [e async for e in chat(tools, [{"role": "user", "content": "x"}], gone)]
+    assert events == [] and len(bodies) == 1  # one round, then no more paid calls

@@ -10,24 +10,52 @@ Cloud Run (`udbritto-api`), on top of the README list:
 |---|---|
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. The API refuses to start in prod without them |
 | `JOBS_SECRET` | 32+ random chars. Cloud Scheduler sends it as `X-Job-Secret` |
-| `ANTHROPIC_API_KEY` | AI listing parser + assistant |
+| `ANTHROPIC_API_KEY` | AI listing parser (also used by the assistant's draft-listing tool) |
+| `COPILOT_LLM_ANSWER_ROUTES` | Assistant model chain, `provider:model,...` tried in order (providers: `gemini`, `openrouter`) |
+| `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | Assistant providers; a route without its key is skipped |
 | `R2_PHOTOS_BUCKET`, `PHOTOS_PUBLIC_URL` | Public listing photos |
 | `FEE_PCT` | `0` during the pilot. See "Turning the fee on" |
 | `SENTRY_DSN` | API errors. No phone numbers or IPs are sent |
 | `RATE_LIMIT_PER_MINUTE` | Per-IP ceiling on all routes, default 300 |
 | `CORS_ORIGINS` | Exactly the web origin. The API won't start in prod with `localhost` or `*` |
+| `EMAIL_BACKEND=resend`, `EMAIL_FROM`, `RESEND_API_KEY` | Password reset / verification / invoice emails. `console` is refused in prod |
+
+The API refuses to start in prod (`check_prod` in `apps/api/app/config.py`) if a secret is shorter than 32 chars or contains `change-me`, or if `SENTRY_DSN`, `ANTHROPIC_API_KEY`, a real `PHOTOS_PUBLIC_URL`, or a key for at least one assistant route is missing.
 
 GitHub variables: `WEB_SENTRY_DSN` (web errors, optional), `BACKUP_ENABLED=true` once the backup secrets exist.
 
-**Cloud Scheduler:** `POST https://api.udbritto.com/api/internal/jobs/deadline-reminders` every 10 minutes, header `X-Job-Secret: <JOBS_SECRET>`. It sends 30-minute deadline reminders and purges assistant chats and notifications older than 30 days.
+**Cloud Scheduler:** `POST https://api.udbritto.com/api/internal/jobs/deadline-reminders` every 10 minutes, header `X-Job-Secret: <JOBS_SECRET>`. It sends 30-minute deadline reminders, purges assistant chats and notifications older than 30 days, and idempotency keys older than 24 hours. Staging gets the same job pointed at its own API.
 
-**Uptime:** UptimeRobot (free) on `GET /api/health` every 5 minutes, alerts to the admin's phone/email.
+**Uptime:** UptimeRobot (free), every 5 minutes, alerts to the admin's phone/email:
+- `GET /api/health/ready` (API up and the database reachable).
+- `GET /api/internal/jobs/health` (503 when a scheduled job hasn't succeeded for 2× its interval; the body names it). Each job run is a row in `job_runs`.
+
+**Sentry alert rules** (project `udbritto-api`, and the web project if `WEB_SENTRY_DSN` is set):
+- "A new issue is created" → email the admins.
+- "Number of errors" with a percentage of sessions/transactions above 2 % over 10 minutes → email the admins.
+
+**Logs:** Cloud Logging, one JSON line per request (`request_id`, method, route template, status, ms). Filter by `jsonPayload.request_id` to follow one request; Sentry events carry the same id in the log breadcrumbs.
+
+## Deploys and rollback
+
+- `.github/workflows/deploy.yml` runs only after CI succeeds on a push: `main` → production (waits for a reviewer on the `production` environment), `staging` → staging. Manual runs choose the environment.
+- Order: migrations (expand-only, see `.claude/docs/architectural_patterns.md`) → new API revision with **no traffic** under tag `candidate` → `GET https://candidate---<service-url>/api/health/ready` → traffic to the new revision → web app.
+- A failed smoke test leaves traffic on the old revision; the job goes red and nothing else changes.
+- **Rollback** (bad behaviour found after traffic moved):
+  1. `gcloud run revisions list --service udbritto-api --region <region>` and pick the previous good revision.
+  2. `gcloud run services update-traffic udbritto-api --region <region> --to-revisions=<revision>=100`
+  3. Web: in Cloudflare Pages → Deployments, "Rollback" to the previous production deployment.
+  4. Migrations are not rolled back; expand-only migrations keep the old revision working. If a migration itself is wrong, restore (below) or write a forward fix.
 
 ## Backups and restore
 
 `.github/workflows/backup.yml`:
 - Nightly at 02:30 Dhaka: `pg_dump` (custom format) of Neon to `s3://$R2_BACKUP_BUCKET/db/YYYY-MM-DD.dump`. Dumps older than 30 days are deleted.
 - Every Monday at 04:00 Dhaka: a **restore drill**. It restores the newest dump into a throwaway Postgres, checks the schema is at the Alembic head and that `orgs`/`users` have rows. A red run means the backups can't be trusted, so fix it the same day.
+
+Every Monday the private docs bucket is also mirrored to `s3://$R2_BACKUP_BUCKET/docs/` (needs secrets `R2_DOCS_READ_ACCESS_KEY_ID`/`R2_DOCS_READ_SECRET_ACCESS_KEY`, a read-only docs token, and variable `R2_DOCS_BUCKET`).
+
+**When a backup job fails** the workflow opens a GitHub issue "Backup workflow failed (date)", which emails everyone watching the repo, so repo admins must set Watch → All Activity. Test it once with a manual run while a secret is wrong.
 
 Secrets: `BACKUP_DATABASE_URL` (Neon direct URL, `postgresql://…?sslmode=require`; create a read-only role for it), `R2_ACCOUNT_ID`, `R2_BACKUP_ACCESS_KEY_ID`/`R2_BACKUP_SECRET_ACCESS_KEY` (an R2 token scoped to the backup bucket only). Variable `R2_BACKUP_BUCKET` must point at a **private** bucket.
 

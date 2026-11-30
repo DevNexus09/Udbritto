@@ -1,30 +1,50 @@
-"""Bangla in-app assistant (PLAN §4b): Claude tool runner over read-only, org-scoped tools.
+"""Bangla in-app assistant (PLAN §4b): a tool loop over read-only, org-scoped tools.
+
+The model is picked from settings.copilot_llm_answer_routes ("provider:model,..."): each call
+tries the routes in order and falls back to the next on any error. Every provider is spoken to
+through its OpenAI-compatible chat-completions endpoint.
 
 No tool writes anything. Drafts come back as cards that open the normal forms, where the user
 reviews and taps to publish, so every write still goes through a human confirmation.
 """
 
+import asyncio
 import json
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import anthropic
+import httpx
 from anthropic import beta_async_tool
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import Listing, Order, Org, User
-from app.services.listing_parser import ParseError, _client, apply_safety, parse_listing
+from app.services.listing_parser import ParseError, apply_safety, parse_listing
 from app.services.matching import RADIUS_KM, NeedSpec, Offer, match
 from app.services.safety_rules import DHAKA, load_hours
 from app.services.transport import DEFAULT_RATES, load_rates, near
 
 KB = Path(__file__).parent.parent / "assistant" / "kb_bn.md"
 HISTORY_TURNS = 20
+MAX_ROUNDS = 6  # model calls per user message, so a tool-call loop can't run forever
+ROUTE_TIMEOUT = 20.0  # seconds one route may take before falling back to the next
+CHAT_DEADLINE = 45.0  # seconds for the whole answer, across rounds, routes and tools
+PROVIDER_URLS = {
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+}
+log = logging.getLogger(__name__)
+
+
+class LLMError(Exception):
+    """Every route in the chain failed (or none has an API key)."""
+
 
 SYSTEM_RULES = """You are উদ্বৃত্ত সহকারী, the in-app assistant of Udbritto, a food-rescue app in \
 Dhaka that connects restaurants with surplus food to NGOs, orphanages and community kitchens.
@@ -33,9 +53,10 @@ Scope:
 - Only help with Udbritto: how-to and policy questions, finding offers, the user's own orders and \
 listings, and drafting listings or needs. Politely decline anything else in one sentence and say \
 what you can help with.
-- Reply in the user's language (Bangla by default; Banglish or English if they write that way). \
-Use Bangla digits and ৳ when replying in Bangla. Keep replies short: a few sentences or a \
-short list.
+- Match the script of the user's latest message. Bangla script → reply in Bangla script with \
+Bangla digits and ৳. Banglish (Bengali in Latin letters, e.g. "amar order ki ache") → reply in \
+Banglish with Latin letters and English digits, never Bangla script (e.g. "Apnar 2ta recent \
+order ache: ..."). English → English. Keep replies short: a few sentences or a short list.
 - Answer policy questions from the knowledge base below. If it does not say, say you are not sure \
 and suggest asking the admin. Never invent rules, prices or fees.
 - Food safety: never reassure that doubtful food is safe. If there is any doubt, say "don't serve \
@@ -282,39 +303,141 @@ def history_params(rows: list[tuple[str, str]], text: str) -> list[dict[str, Any
     return [*msgs, {"role": "user", "content": text}]
 
 
-async def chat(tools: Tools, messages: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
-    """Stream events: {"type": "text"|"card"|"error"}. The caller saves the final text."""
-    local = tools.now.astimezone(DHAKA)
-    runner = _client().beta.messages.tool_runner(
-        model=get_settings().ai_model,
-        max_tokens=16000,
-        system=system_prompt(),
-        cache_control={"type": "ephemeral"},  # system + tools are stable, so they cache
-        output_config={"effort": "low"},
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        # The current time goes in a mid-conversation system message so the cached prefix holds.
-        messages=cast(
-            Any,
-            [
-                *messages,
-                {"role": "system", "content": f"Now in Dhaka: {local:%Y-%m-%d %H:%M (%A)}"},
-            ],
-        ),
-        tools=tools.runnable(),
-        max_iterations=6,
-        stream=True,
+def routes() -> list[tuple[str, str]]:
+    """settings.copilot_llm_answer_routes as (provider, model) pairs, in fallback order."""
+    raw = get_settings().copilot_llm_answer_routes
+    # Split on the first ":" only: OpenRouter model ids carry their own (":free").
+    return [(p, m) for p, _, m in (r.strip().partition(":") for r in raw.split(",") if r.strip())]
+
+
+_http: httpx.AsyncClient | None = None
+
+
+def _client() -> httpx.AsyncClient:
+    """One pooled client for all LLM calls, made on first use; app lifespan closes it."""
+    global _http
+    if _http is None or _http.is_closed:
+        _http = httpx.AsyncClient(timeout=ROUTE_TIMEOUT)
+    return _http
+
+
+async def close_http() -> None:
+    if _http is not None:
+        await _http.aclose()
+
+
+async def _post(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
+    """One chat-completions call; returns choices[0]. Raises on any HTTP or shape problem."""
+    key = {"gemini": get_settings().gemini_api_key, "openrouter": get_settings().openrouter_api_key}
+    if not key[provider]:
+        raise LLMError(f"no API key for {provider}")
+    r = await _client().post(
+        PROVIDER_URLS[provider],
+        json={**body, "model": model},
+        headers={"Authorization": f"Bearer {key[provider]}"},
     )
-    sent = 0
-    async for stream in runner:
-        # The runner ran the previous turn's tools before handing over this stream.
-        for card in tools.cards[sent:]:
-            yield {"type": "card", "card": card}
-        sent = len(tools.cards)
-        async for text in stream.text_stream:
-            yield {"type": "text", "text": text}
-        if (await stream.get_final_message()).stop_reason == "refusal":
+    r.raise_for_status()
+    choice: dict[str, Any] = r.json()["choices"][0]
+    if not isinstance(choice.get("message"), dict):
+        raise LLMError(f"{provider} reply has no message")
+    return choice
+
+
+async def _complete(body: dict[str, Any]) -> dict[str, Any]:
+    for provider, model in routes():
+        try:
+            async with asyncio.timeout(ROUTE_TIMEOUT):  # total, not per read like httpx's
+                return await _post(provider, model, body)
+        except (
+            LLMError,
+            TimeoutError,
+            httpx.HTTPError,
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+        ) as e:
+            log.warning("assistant route %s:%s failed: %r", provider, model, e)
+    raise LLMError("all routes failed")
+
+
+async def _run_tool(fns: dict[str, Any], call: dict[str, Any]) -> str:
+    fn = call.get("function") or {}
+    name = str(fn.get("name"))
+    tool = fns.get(name)
+    if tool is None:
+        return f"Unknown tool {name!r}."
+    try:
+        out = await tool.call(json.loads(fn.get("arguments") or "{}"))
+    except Exception:  # the detail may hold internals or other data: logs only, not the model
+        log.warning("assistant tool %s failed", name, exc_info=True)
+        return "tool_error"
+    return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+
+
+async def chat(
+    tools: Tools,
+    messages: list[dict[str, Any]],
+    is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Stream events: {"type": "text"|"card"|"error"}. The caller saves the final text.
+    Ends with an `ai_failed` error past CHAT_DEADLINE or MAX_ROUNDS; stops quietly once the
+    client has gone (`is_disconnected`), so no more paid calls are made for nobody.
+
+    shortcut: each model reply arrives whole (stream=False), so fallback can switch routes
+    cleanly mid-answer; stream tokens only if replies get long enough for the wait to show.
+    """
+    local = tools.now.astimezone(DHAKA)
+    fns = {t.name: t for t in tools.runnable()}
+    specs = [
+        {
+            "type": "function",
+            "function": {
+                "name": t.name,
+                "description": t.description,
+                "parameters": t.input_schema,
+            },
+        }
+        for t in fns.values()
+    ]
+    system = f"{system_prompt()}\n\nNow in Dhaka: {local:%Y-%m-%d %H:%M (%A)}"
+    convo: list[dict[str, Any]] = [{"role": "system", "content": system}, *messages]
+    deadline = asyncio.get_running_loop().time() + CHAT_DEADLINE
+    for round_ in range(MAX_ROUNDS):
+        if round_ and is_disconnected is not None and await is_disconnected():
+            return
+        try:
+            async with asyncio.timeout_at(deadline):
+                choice = await _complete({"messages": convo, "tools": specs, "max_tokens": 4000})
+        except TimeoutError:
+            log.warning("assistant deadline passed in round %d", round_)
             yield {"type": "error", "code": "ai_failed"}
             return
-    for card in tools.cards[sent:]:
-        yield {"type": "card", "card": card}
+        msg = choice["message"]
+        if choice.get("finish_reason") == "content_filter":
+            yield {"type": "error", "code": "ai_failed"}
+            return
+        if msg.get("content"):
+            yield {"type": "text", "text": msg["content"]}
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            return
+        # Only the standard fields go back, so the next round may use another provider.
+        # Gemini's thought signatures ride inside tool_calls[].extra_content and are kept.
+        convo.append({"role": "assistant", "content": msg.get("content"), "tool_calls": calls})
+        sent = len(tools.cards)
+        try:
+            async with asyncio.timeout_at(deadline):
+                for call in calls:
+                    result = await _run_tool(fns, call)
+                    convo.append(
+                        {"role": "tool", "tool_call_id": call.get("id"), "content": result}
+                    )
+        except TimeoutError:
+            log.warning("assistant deadline passed in tools, round %d", round_)
+            yield {"type": "error", "code": "ai_failed"}
+            return
+        for card in tools.cards[sent:]:
+            yield {"type": "card", "card": card}
+    log.warning("assistant hit MAX_ROUNDS")
+    yield {"type": "error", "code": "ai_failed"}

@@ -3,8 +3,7 @@ import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
-import anthropic
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -29,7 +28,10 @@ def _sse(event: dict[str, object]) -> str:
 
 @router.post("/chat")
 async def chat(
-    body: ChatIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_session)
+    body: ChatIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
 ) -> StreamingResponse:
     """Server-sent events: text deltas, result cards, then {"type": "done"}."""
     now = datetime.now(UTC)
@@ -63,12 +65,11 @@ async def chat(
     async def events() -> AsyncIterator[str]:
         reply: list[str] = []
         try:
-            async for ev in assistant.chat(tools, messages):
+            async for ev in assistant.chat(tools, messages, request.is_disconnected):
                 if ev["type"] == "text":
                     reply.append(ev["text"])
                 yield _sse(ev)
-        # TypeError is what the SDK raises when no API key or profile is configured.
-        except (anthropic.AnthropicError, TypeError):  # outage, no key, rate limit
+        except assistant.LLMError:  # every route down, rate limited or without a key
             logging.getLogger(__name__).exception("assistant call failed")
             yield _sse({"type": "error", "code": "ai_failed"})
         if reply:

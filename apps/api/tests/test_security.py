@@ -20,6 +20,7 @@ from tests.test_orgs import ADMIN, login
 # Reachable without a token, on purpose.
 PUBLIC = {
     "/api/health",
+    "/api/health/ready",
     "/api/auth/otp/send",
     "/api/auth/otp/verify",
     "/api/auth/refresh",
@@ -129,7 +130,9 @@ async def test_export_and_delete_account(
 async def test_rate_limit_per_ip(
     client: AsyncClient, sms: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def fake_chat(tools: Tools, msgs: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+    async def fake_chat(
+        tools: Tools, msgs: list[dict[str, Any]], *_: object
+    ) -> AsyncIterator[dict[str, Any]]:
         yield {"type": "text", "text": "এক, "}
         yield {"type": "text", "text": "দুই"}
 
@@ -149,3 +152,18 @@ async def test_rate_limit_per_ip(
     limiter.window = -1  # next minute: counts reset
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         assert (await c.get("/api/health")).status_code == 200
+
+
+async def test_rate_limit_ignores_forged_forwarded_for() -> None:
+    limiter = RateLimit(app, per_minute=2)
+    async with AsyncClient(transport=ASGITransport(app=limiter), base_url="http://test") as c:
+        # Cloud Run appends the real client last; the caller controls everything left of it.
+        codes = [
+            (
+                await c.get("/api/health", headers={"x-forwarded-for": f"10.0.0.{i}, 203.0.113.7"})
+            ).status_code
+            for i in range(3)
+        ]
+        assert codes == [200, 200, 429]
+        other = {"x-forwarded-for": "203.0.113.8"}
+        assert (await c.get("/api/health", headers=other)).status_code == 200

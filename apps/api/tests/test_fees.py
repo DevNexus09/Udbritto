@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import AuditLog, Listing
-from app.services.fees import fee_math
+from app.services.fees import csv_safe, fee_math
 from app.services.safety_rules import DHAKA
 from tests.test_listings import meal
 from tests.test_orders import orgs, post_listing  # noqa: F401  (fixture)
@@ -31,7 +31,7 @@ async def deliver(c: AsyncClient, donor: H, ngo: H, lid: str, qty: float, got: f
     steps: list[tuple[str, H, object]] = [
         ("accept", donor, {"qty": qty}),
         ("transport", ngo, {"mode": "self", "cost": 0}),
-        ("transport/accept", donor, None),
+        ("transport/accept", donor, {"version": 1}),
         ("ready", donor, None),
         ("picked-up", ngo, None),
         ("receive", ngo, {"qty_received": got, "condition": "ok"}),
@@ -141,3 +141,18 @@ async def test_pilot_metrics(
     assert (m["orders_accepted"], m["no_shows"], m["no_show_rate"]) == (3, 3, 1.0)
     assert (m["ai_drafts"], m["ai_edited"], m["ai_edit_rate"]) == (2, 1, 0.5)
     assert [(o["name_bn"], o["no_shows"]) for o in m["repeat_no_shows"]] == [("আশার আলো", 2)]
+
+
+async def test_csv_neutralizes_formulas(
+    client: AsyncClient,
+    orgs: dict[str, H],  # noqa: F811
+) -> None:
+    rest, ngo = orgs["rest"], orgs["ngo"]
+    title = '=HYPERLINK("http://evil.example","বিরিয়ানি")'
+    lid = await post_listing(client, rest, title_bn=title)
+    await deliver(client, rest, ngo, lid, 2, 2)
+    month = datetime.now(DHAKA).strftime("%Y-%m")
+    r = await client.get(f"/api/fees/invoices/{month}/csv", headers=rest)
+    row = r.text.splitlines()[1]
+    assert "'=HYPERLINK(" in row and ",=HYPERLINK(" not in row
+    assert csv_safe("@SUM(A1)") == "'@SUM(A1)" and csv_safe(-5) == -5 and csv_safe("ভাত") == "ভাত"

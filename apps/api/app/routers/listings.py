@@ -17,6 +17,7 @@ from app.schemas.listings import (
     PhotoUploadOut,
     SafetyRuleOut,
 )
+from app.services.effects import after_commit
 from app.services.notify import alert_needs
 from app.services.safety_rules import (
     BASE,
@@ -126,7 +127,7 @@ async def create_listing(
     db.add(listing)
     await db.commit()
     await db.refresh(listing)
-    await alert_needs(db, listing, org)
+    await after_commit(alert_needs(db, listing, org))
     return _out(listing, now)
 
 

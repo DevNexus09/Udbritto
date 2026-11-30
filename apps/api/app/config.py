@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     otp_sends_per_ip_per_hour: int = 20
 
     sms_backend: Literal["console"] = "console"
+    # Transactional email (services/email.py). console = log only (dev/test).
+    email_backend: Literal["console", "resend"] = "console"
+    email_from: str = "Udbritto <no-reply@udbritto.invalid>"
+    resend_api_key: str = ""
 
     # shortcut: admins are an env list of E.164 phones, not a table. Move to a table if the
     # admin team grows past a handful or needs self-service.
@@ -44,7 +48,25 @@ class Settings(BaseSettings):
     # Switch to claude-haiku-5-5 only if it scores the same on tests/eval (PLAN §4).
     ai_model: str = "claude-opus-5-5"
     ai_parses_per_org_per_day: int = 30
+    # In-app assistant (chatbot): "provider:model" routes tried in order, falling back on error.
+    # Providers: gemini, openrouter. The listing parser above still uses Claude (ai_model).
+    copilot_llm_answer_routes: str = (
+        "gemini:gemini-3.5-flash-lite,"
+        "openrouter:nvidia/nemotron-3.5-super-vl:free,"
+        "gemini:gemini-3.1-flash-lite"
+    )
+    gemini_api_key: str = ""
+    openrouter_api_key: str = ""
     assistant_messages_per_user_per_day: int = 40
+
+    @field_validator("copilot_llm_answer_routes")
+    @classmethod
+    def _known_providers(cls, v: str) -> str:
+        for route in filter(None, (r.strip() for r in v.split(","))):
+            provider, _, model = route.partition(":")
+            if provider not in ("gemini", "openrouter") or not model:
+                raise ValueError(f"bad assistant route {route!r}: want gemini:… or openrouter:…")
+        return v
 
     # Web push (VAPID). Empty private key: push is skipped, the in-app bell still works.
     vapid_public_key: str = ""
@@ -72,19 +94,42 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict"] = "lax"
 
 
+def _weak(secret: str) -> bool:
+    return len(secret) < 32 or "change-me" in secret or "dev-only" in secret
+
+
+def check_prod(s: Settings) -> None:
+    """Refuse to start in prod with a value that is only safe in dev."""
+    routes = [r.split(":")[0] for r in s.copilot_llm_answer_routes.split(",") if r.strip()]
+    keys = {"gemini": s.gemini_api_key, "openrouter": s.openrouter_api_key}
+    problems = [
+        (_weak(s.jwt_secret) or _weak(s.otp_secret), "JWT_SECRET and OTP_SECRET: 32+ random chars"),
+        (_weak(s.jobs_secret), "JOBS_SECRET: 32+ random chars"),
+        (not s.cookie_secure, "COOKIE_SECURE must be true"),
+        (not (s.r2_access_key_id and s.r2_secret_access_key), "Set R2_ACCESS_KEY_ID/SECRET"),
+        (not (s.vapid_private_key and s.vapid_public_key), "Set VAPID_PUBLIC/PRIVATE_KEY"),
+        (
+            any("localhost" in o or o == "*" for o in s.cors_origins),
+            "CORS_ORIGINS must list only the production web origin",
+        ),
+        (s.email_backend == "console", "EMAIL_BACKEND must not be console"),
+        (s.email_backend == "resend" and not s.resend_api_key, "Set RESEND_API_KEY"),
+        (not s.sentry_dsn, "Set SENTRY_DSN"),
+        (
+            any(x in s.photos_public_url for x in (".invalid", "example", "localhost")),
+            "Set PHOTOS_PUBLIC_URL",
+        ),
+        (not s.anthropic_api_key, "Set ANTHROPIC_API_KEY"),
+        (not any(keys[r] for r in routes), "Set a key for at least one assistant route"),
+    ]
+    for bad, msg in problems:
+        if bad:
+            raise RuntimeError(f"Production config: {msg}")
+
+
 @lru_cache
 def get_settings() -> Settings:
     s = Settings()
-    if s.env == "prod" and ("dev-only" in s.jwt_secret or "dev-only" in s.otp_secret):
-        raise RuntimeError("Set JWT_SECRET and OTP_SECRET in production")
-    if s.env == "prod" and not s.cookie_secure:
-        raise RuntimeError("COOKIE_SECURE must be true in production")
-    if s.env == "prod" and not (s.r2_access_key_id and s.r2_secret_access_key):
-        raise RuntimeError("Set R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in production")
-    if s.env == "prod" and not (s.vapid_private_key and s.vapid_public_key):
-        raise RuntimeError("Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY in production")
-    if s.env == "prod" and len(s.jobs_secret) < 32:
-        raise RuntimeError("Set JOBS_SECRET (32+ chars) in production")
-    if s.env == "prod" and any("localhost" in o or o == "*" for o in s.cors_origins):
-        raise RuntimeError("CORS_ORIGINS must list only the production web origin")
+    if s.env == "prod":
+        check_prod(s)
     return s

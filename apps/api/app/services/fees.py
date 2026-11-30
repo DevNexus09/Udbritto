@@ -44,3 +44,11 @@ async def record_fee(db: AsyncSession, order: Order, listing: Listing, qty: floa
         )
         .on_conflict_do_nothing(index_elements=["order_id"])
     )
+
+
+def csv_safe(value: object) -> object:
+    """Stop spreadsheet formula injection: text a user typed (titles, org names) that starts
+    with a formula character is prefixed with ' so Excel/Sheets show it as text."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value

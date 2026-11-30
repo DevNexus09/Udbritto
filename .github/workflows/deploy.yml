@@ -1,24 +1,65 @@
-# Deploys on push to main once the repo variable DEPLOY_ENABLED is "true".
-# Needs secrets: GCP_WIF_PROVIDER, GCP_SERVICE_ACCOUNT, DATABASE_URL (Neon, direct, for migrations),
-# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; variables: GCP_PROJECT, GCP_REGION, API_URL,
-# WEB_SENTRY_DSN (optional).
+# Deploys only after CI passed on the same commit: `main` → production, `staging` → staging.
+# Manual runs (workflow_dispatch) pick the environment. Enabled once DEPLOY_ENABLED is "true".
+#
+# Settings live on GitHub *environments* "production" (with required reviewers) and "staging":
+#   secrets: GCP_WIF_PROVIDER, GCP_SERVICE_ACCOUNT, DATABASE_URL (Neon direct URL of that
+#            environment's branch, for migrations), CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+#   variables: GCP_PROJECT, GCP_REGION, API_SERVICE (udbritto-api | udbritto-api-staging),
+#            API_URL, PAGES_BRANCH (main | staging), WEB_SENTRY_DSN (optional)
 # Runtime secrets (DATABASE_URL pooled, JWT_SECRET, OTP_SECRET, ...) live in Cloud Run itself.
+#
+# The API goes out with no traffic under the "candidate" tag; traffic moves only after its
+# /api/health/ready answers. Rollback: docs/RUNBOOK.md, "Deploys and rollback".
 name: Deploy
 on:
-  push:
-    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, staging]
   workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        default: staging
 
 jobs:
+  target:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    outputs:
+      env: ${{ steps.pick.outputs.env }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - id: pick
+        env:
+          INPUT: ${{ inputs.environment }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if [ -n "$INPUT" ]; then env="$INPUT"
+          elif [ "$BRANCH" = main ]; then env=production
+          else env=staging; fi
+          echo "env=$env" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
   api:
-    if: vars.DEPLOY_ENABLED == 'true'
+    needs: target
+    environment: ${{ needs.target.outputs.env }}
+    concurrency: api-${{ needs.target.outputs.env }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.target.outputs.sha }} # exactly the commit CI tested
       - uses: astral-sh/setup-uv@v7
+      # Migrations run before the new code, so they must be expand-only (see
+      # .claude/docs/architectural_patterns.md, "Migrations: expand, then contract").
       - name: Migrate Neon
         working-directory: apps/api
         env:
@@ -28,22 +69,36 @@ jobs:
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/deploy-cloudrun@v3
+      - uses: google-github-actions/setup-gcloud@v2
+      - id: deploy
+        uses: google-github-actions/deploy-cloudrun@v3
         with:
-          service: udbritto-api
+          service: ${{ vars.API_SERVICE }}
           source: apps/api
           project_id: ${{ vars.GCP_PROJECT }}
           region: ${{ vars.GCP_REGION }}
+          no_traffic: true
+          tag: candidate
+      - name: Smoke test the candidate
+        env:
+          URL: ${{ steps.deploy.outputs.url }} # the candidate tag's own URL
+        run: curl -fsS --retry 5 --retry-all-errors --retry-delay 5 "$URL/api/health/ready"
+      - name: Send traffic to the candidate
+        run: >-
+          gcloud run services update-traffic "${{ vars.API_SERVICE }}" --to-latest
+          --project "${{ vars.GCP_PROJECT }}" --region "${{ vars.GCP_REGION }}"
 
   web:
-    if: vars.DEPLOY_ENABLED == 'true'
-    needs: api
+    needs: [target, api]
+    environment: ${{ needs.target.outputs.env }}
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.target.outputs.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -55,4 +110,5 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy apps/web/dist --project-name=udbritto
+          # PAGES_BRANCH=main is the production site; any other branch is a Pages preview URL.
+          command: pages deploy apps/web/dist --project-name=udbritto --branch=${{ vars.PAGES_BRANCH }}

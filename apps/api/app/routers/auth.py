@@ -22,6 +22,7 @@ from app.models import (
     RefreshToken,
     User,
 )
+from app.ratelimit import client_ip
 from app.schemas.orgs import OrgOut
 from app.services import auth
 
@@ -76,11 +77,8 @@ def _http(e: auth.AuthError) -> HTTPException:
 async def send_otp(
     body: SendOtpIn, request: Request, db: AsyncSession = Depends(get_session)
 ) -> None:
-    # shortcut: behind Cloud Run the IP comes from X-Forwarded-For and can be spoofed, so the
-    # per-IP limit is best-effort; the per-phone limit is the real guard. Add Cloud Armor if abused.
-    ip = request.client.host if request.client else None
     try:
-        await auth.send_otp(db, body.phone, ip)
+        await auth.send_otp(db, body.phone, client_ip(request.scope))
     except auth.AuthError as e:
         raise _http(e) from e
 

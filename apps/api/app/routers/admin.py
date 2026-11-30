@@ -27,6 +27,7 @@ from app.schemas.fees import InvoiceOut, MetricsOut, NoShowOrg
 from app.schemas.listings import SafetyRuleIn, TransportRateIn
 from app.schemas.orders import OrderDetailOut, OrderOut, OrderStatus, ResolveIn
 from app.schemas.orgs import AdminDocOut, AdminOrgOut, DocOut, OrgOut, OrgStatus, ReviewIn
+from app.services.effects import after_commit
 from app.services.fees import record_fee
 from app.services.notify import notify
 from app.services.safety_rules import DEFAULT_HOURS
@@ -99,7 +100,7 @@ async def review_org(
         )
     )
     await db.commit()
-    await notify(db, [org.id], "verification", {"status": to})
+    await after_commit(notify(db, [org.id], "verification", {"status": to}))
     return OrgOut.model_validate(org)
 
 

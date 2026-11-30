@@ -12,6 +12,22 @@ import time
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 
+def client_ip(scope: Scope) -> str:
+    """The caller's IP. Cloud Run's front end appends the real client to X-Forwarded-For, so the
+    rightmost entry is trusted and anything left of it is whatever the caller sent.
+
+    shortcut: no trusted-proxy list, so this assumes nothing sits between Cloud Run's front end
+    and the app; skip known proxy IPs from the right if a load balancer/CDN is added in front.
+    """
+    name: bytes
+    value: bytes
+    for name, value in scope.get("headers", []):
+        if name == b"x-forwarded-for":
+            if ip := value.decode("latin-1").rsplit(",", 1)[-1].strip():
+                return ip
+    return str(scope["client"][0]) if scope.get("client") else "-"
+
+
 class RateLimit:
     def __init__(self, app: ASGIApp, per_minute: int, enabled: bool = True) -> None:
         self.app, self.per_minute, self.enabled = app, per_minute, enabled
@@ -23,7 +39,7 @@ class RateLimit:
             window = int(time.monotonic() // 60)
             if window != self.window:  # a new minute: forget every IP, so memory stays bounded
                 self.window, self.counts = window, {}
-            ip = scope["client"][0] if scope.get("client") else "-"
+            ip = client_ip(scope)
             self.counts[ip] = n = self.counts.get(ip, 0) + 1
             if n > self.per_minute:
                 await send(

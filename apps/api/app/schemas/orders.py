@@ -55,6 +55,10 @@ class TransportIn(BaseModel):
     rider_phone: str | None = Field(default=None, max_length=20)
 
 
+class TransportAcceptIn(BaseModel):
+    version: int = Field(ge=1)  # the proposal the user saw; 409 proposal_changed if not current
+
+
 class ReceiveIn(BaseModel):
     qty_received: float = Field(ge=0, le=100_000)
     condition: Condition
@@ -106,6 +110,7 @@ class OrderOut(BaseModel):
     rider_name: str | None
     rider_phone: str | None
     transport_proposed_by: uuid.UUID | None
+    transport_version: int  # send back in TransportAcceptIn
     transport_agreed_at: datetime | None
     picked_up_at: datetime | None
     qty_received: float | None

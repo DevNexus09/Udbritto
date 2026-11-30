@@ -144,6 +144,8 @@ export function OrderDetail() {
       setReceived(String(x.qty_accepted ?? ''))
     } catch (e) {
       fail(e)
+      // A counter-offer landed meanwhile: show it, with the error asking to accept again.
+      if (e instanceof ApiError && e.code === 'proposal_changed') api.order(id).then(setO, () => {})
     } finally {
       setBusy(false)
     }
@@ -233,7 +235,7 @@ export function OrderDetail() {
             type="button"
             disabled={busy}
             className={primaryBtn}
-            onClick={() => void act(() => api.acceptTransport(o.id))}
+            onClick={() => void act(() => api.acceptTransport(o.id, o.transport_version))}
           >
             {t('order.agreeTransport')}
           </button>

@@ -149,3 +149,16 @@ async def test_deadline_reminders_job(
         assert types(await bell(client, h))[0] == "deadline_soon"
     r = await client.post(url, headers={"X-Job-Secret": secret})
     assert r.json() == {"reminded": 0}  # never twice
+
+
+async def test_failing_notify_after_commit_keeps_success(
+    client: AsyncClient, orgs: dict[str, H], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: object) -> None:
+        raise RuntimeError("push service down")
+
+    monkeypatch.setattr("app.routers.orders.notify", broken)
+    monkeypatch.setattr("app.routers.listings.alert_needs", broken)
+    lid = await post_listing(client, orgs["rest"])  # alert_needs raises, listing still created
+    r = await client.post("/api/orders", json={"listing_id": lid, "qty": 2}, headers=orgs["ngo"])
+    assert r.status_code == 201, r.text

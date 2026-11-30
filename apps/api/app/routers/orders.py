@@ -9,12 +9,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db import get_session
 from app.deps import current_user, is_admin, trading_org
+from app.idempotency import idempotency_key, remember, replay
 from app.models import Listing, Order, OrderMessage, Org, User
 from app.schemas.orders import (
     AcceptIn,
@@ -32,9 +34,11 @@ from app.schemas.orders import (
     ReasonIn,
     ReceiveIn,
     Side,
+    TransportAcceptIn,
     TransportIn,
 )
 from app.services.auth import AuthError, normalize_phone
+from app.services.effects import after_commit
 from app.services.fees import record_fee
 from app.services.notify import notify
 from app.services.storage import presign_doc_upload, presign_doc_view
@@ -126,11 +130,15 @@ async def _view(db: AsyncSession, order_id: uuid.UUID, user: User) -> tuple[Orde
 
 
 async def _tell(db: AsyncSession, order: Order, type_: str, sender: Org) -> None:
-    """Notify the other party of a committed change made by `sender`."""
-    listing = await _get(db, Listing, order.listing_id)
-    to = listing.org_id if sender.id == order.recipient_org_id else order.recipient_org_id
-    payload = {"org": sender.name_bn, "title": listing.title_bn, "order_id": str(order.id)}
-    await notify(db, [to], type_, payload)
+    """Notify the other party of a committed change made by `sender`. Never raises."""
+
+    async def go() -> None:
+        listing = await _get(db, Listing, order.listing_id)
+        to = listing.org_id if sender.id == order.recipient_org_id else order.recipient_org_id
+        payload = {"org": sender.name_bn, "title": listing.title_bn, "order_id": str(order.id)}
+        await notify(db, [to], type_, payload)
+
+    await after_commit(go())
 
 
 def _require(order: Order, side: Side, allowed_sides: set[str], statuses: set[str]) -> None:
@@ -194,38 +202,57 @@ async def _claim(
     return order
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=OrderDetailOut)
 async def request_order(
     body: OrderIn,
     org: Org = Depends(trading_org),
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
-) -> OrderDetailOut:
+    key: str | None = Depends(idempotency_key),
+) -> OrderDetailOut | JSONResponse:
+    if (stored := await replay(db, user.id, key)) is not None:
+        return stored
     order = await _claim(db, org, user, body, None)
-    await db.commit()
+    await db.flush()
     await db.refresh(order)
+    out = await detail(db, order, "recipient")
+    remember(db, user.id, key, 201, out)
+    await db.commit()
     await _tell(db, order, "order_requested", org)
-    return await detail(db, order, "recipient")
+    return out
 
 
-@router.post("/group", status_code=201)
+@router.post("/group", status_code=201, response_model=list[OrderDetailOut])
 async def request_group(
     body: GroupOrderIn,
     org: Org = Depends(trading_org),
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
-) -> list[OrderDetailOut]:
+    key: str | None = Depends(idempotency_key),
+) -> list[OrderDetailOut] | JSONResponse:
     """One tap from a suggested match. Each restaurant then accepts its own part."""
     if len({i.listing_id for i in body.items}) != len(body.items):
         raise HTTPException(422, "duplicate_listing")
+    if (stored := await replay(db, user.id, key)) is not None:
+        return stored
     group_id = uuid.uuid4() if len(body.items) > 1 else None
     # An error on the second claim rolls back the first: nothing is committed until both pass.
-    orders = [await _claim(db, org, user, item, group_id) for item in body.items]
-    await db.commit()
+    # Claim (row-lock) listings in id order so [A,B] and [B,A] in parallel can't deadlock.
+    by_id = {
+        i.listing_id: await _claim(db, org, user, i, group_id)
+        for i in sorted(body.items, key=lambda i: i.listing_id)
+    }
+    orders = [by_id[i.listing_id] for i in body.items]  # response keeps the request's order
+    await db.flush()
+    out = []
     for o in orders:
         await db.refresh(o)
+        out.append(await detail(db, o, "recipient"))
+    remember(db, user.id, key, 201, out)
+    await db.commit()
+    for o in orders:
         await _tell(db, o, "order_requested", org)
-    return [await detail(db, o, "recipient") for o in orders]
+    return out
 
 
 @router.get("")
@@ -343,6 +370,7 @@ async def propose_transport(
     order.rider_phone = phone
     order.transport_proposed_by = org.id
     order.transport_proposed_at = _now()
+    order.transport_version += 1
     await db.commit()
     await _tell(db, order, "transport_proposed", org)
     return await detail(db, order, side)
@@ -350,7 +378,10 @@ async def propose_transport(
 
 @router.post("/{order_id}/transport/accept")
 async def accept_transport(
-    order_id: uuid.UUID, org: Org = Depends(trading_org), db: AsyncSession = Depends(get_session)
+    order_id: uuid.UUID,
+    body: TransportAcceptIn,
+    org: Org = Depends(trading_org),
+    db: AsyncSession = Depends(get_session),
 ) -> OrderDetailOut:
     order, side = await _load(db, order_id, org.id)
     _require(order, side, {"donor", "recipient"}, {"accepted"})
@@ -358,6 +389,8 @@ async def accept_transport(
         raise HTTPException(409, "no_proposal")
     if order.transport_proposed_by == org.id:
         raise HTTPException(409, "own_proposal")
+    if body.version != order.transport_version:  # a counter-offer landed after the user looked
+        raise HTTPException(409, "proposal_changed")
     order.transport_agreed_at = _now()
     order.status = "transport_agreed"
     await db.commit()

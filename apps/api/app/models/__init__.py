@@ -262,6 +262,8 @@ class Order(Base):
     transport_cost: Mapped[int | None]  # taka, paid between the two orgs, never through us
     rider_name: Mapped[str | None] = mapped_column(String(100))
     rider_phone: Mapped[str | None] = mapped_column(String(16))
+    # +1 on every proposal; accept must name the version it saw (no accepting a swapped offer).
+    transport_version: Mapped[int] = mapped_column(default=0, server_default="0")
     transport_proposed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("orgs.id"))
     transport_proposed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     transport_agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -353,3 +355,34 @@ class AssistantMessage(Base):
     role: Mapped[str] = mapped_column(String(10))
     content: Mapped[str] = mapped_column(String(8000))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IdempotencyKey(Base):
+    """Stored response for a retried POST with the same Idempotency-Key (app/idempotency.py).
+    Purged after 24 h by the jobs cleanup."""
+
+    __tablename__ = "idempotency_keys"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status_code: Mapped[int]
+    body: Mapped[Any] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class JobRun(Base):
+    """One run of a scheduled job (POST /internal/jobs/<name>)."""
+
+    __tablename__ = "job_runs"
+    __table_args__ = (Index("ix_job_runs_name_started", "name", "started_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(40))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ok: Mapped[bool | None]
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

@@ -15,6 +15,7 @@ from app.db import get_session
 from app.deps import current_user
 from app.models import FeeEntry, Listing, Order, Org, User
 from app.schemas.fees import ImpactOut, InvoiceOut
+from app.services.fees import csv_safe
 from app.services.safety_rules import DHAKA
 
 router = APIRouter(tags=["fees"])
@@ -83,7 +84,8 @@ async def invoice_csv(db: AsyncSession, org_id: uuid.UUID, month: str) -> Respon
     for fee, order, listing, recipient in (await db.execute(q)).all():
         received = order.received_at or fee.created_at
         w.writerow(
-            [
+            csv_safe(c)
+            for c in [
                 received.astimezone(DHAKA).date().isoformat(),
                 order.id,
                 listing.title_bn,

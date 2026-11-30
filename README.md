@@ -49,7 +49,8 @@ New migration after changing models: `uv run alembic revision --autogenerate -m 
 3. **Cloud Run** service `udbritto-api` env vars: `ENV=prod`, `DATABASE_URL` (pooled), `JWT_SECRET`, `OTP_SECRET` (64 random chars each, e.g. `openssl rand -hex 32`), `COOKIE_SECURE=true`, `CORS_ORIGINS=["https://app.udbritto.com"]`, `ADMIN_PHONES=["+8801XXXXXXXXX"]`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_DOCS_BUCKET`, plus the ones in the [runbook](docs/RUNBOOK.md#production-config-checklist).
 4. **Cloudflare R2:** a **private** bucket for verification docs (no public access), with a CORS rule allowing `PUT` and `Content-Type` from the web app origin (browsers upload straight to R2 with presigned URLs). Create an R2 API token scoped to that bucket.
 5. **Cloudflare Pages** project `udbritto` (direct upload).
-6. **GitHub:** add the secrets and variables listed at the top of `.github/workflows/deploy.yml`, then set the variable `DEPLOY_ENABLED=true`.
+6. **GitHub:** create environments `production` (required reviewers on) and `staging`, add to each the secrets and variables listed at the top of `.github/workflows/deploy.yml`, then set the repo variable `DEPLOY_ENABLED=true`. Deploys run only after CI passes: push to `main` → production, push to `staging` → staging.
+7. **Staging** (same steps, separate everything): a Neon branch `staging` (its own pooled + direct URLs), a Cloud Run service `udbritto-api-staging` with its own secrets, `ENV=prod`, `EMAIL_BACKEND=resend` sending only to a test inbox, and `CORS_ORIGINS` set to the staging web origin. The web app deploys as the Pages preview of branch `staging` (`PAGES_BRANCH=staging`); give it a custom domain like `staging.udbritto.com` with the API at `api-staging.udbritto.com`, so the refresh cookie still shares one site.
 
 Before real users: add an SMS gateway backend in `apps/api/app/services/sms.py` (only the dev console backend exists today).
 

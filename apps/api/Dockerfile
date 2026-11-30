@@ -8,5 +8,5 @@ COPY . .
 RUN useradd --create-home app
 USER app
 ENV ENV=prod
-# Cloud Run sets $PORT; proxy headers let request.client reflect the real caller IP.
-CMD exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips='*'
+# Cloud Run sets $PORT. No proxy-header trust: app/ratelimit.py:client_ip reads the real caller IP.
+CMD exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --no-proxy-headers --no-access-log

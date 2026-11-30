@@ -1,4 +1,6 @@
-"""Assistant behaviour against real Claude calls (costs money). PLAN §4b eval.
+"""Assistant behaviour against the real model routes in COPILOT_LLM_ANSWER_ROUTES (Gemini /
+OpenRouter; needs GEMINI_API_KEY and/or OPENROUTER_API_KEY, and ANTHROPIC_API_KEY for the
+draft_listing parser). PLAN §4b eval.
 
 Checks the tool chosen, off-topic declines, "don't serve it" on food-safety doubts, and that no
 other org's data shows up. Run before any prompt or model change:

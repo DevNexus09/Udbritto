@@ -68,9 +68,9 @@ async def test_full_flow_ends_in_dispute(
     proposal = {"mode": "rider", "cost": 150, "rider_name": "করিম", "rider_phone": "01799999999"}
     r = await client.post(f"/api/orders/{oid}/transport", json=proposal, headers=ngo)
     assert r.json()["rider_phone"] == "+8801799999999"
-    r = await client.post(f"/api/orders/{oid}/transport/accept", headers=ngo)
+    r = await client.post(f"/api/orders/{oid}/transport/accept", json={"version": 1}, headers=ngo)
     assert r.json()["detail"] == "own_proposal"
-    r = await client.post(f"/api/orders/{oid}/transport/accept", headers=rest)
+    r = await client.post(f"/api/orders/{oid}/transport/accept", json={"version": 1}, headers=rest)
     assert (r.json()["status"], r.json()["transport_cost"]) == ("transport_agreed", 150)
 
     assert (await client.post(f"/api/orders/{oid}/ready", headers=ngo)).status_code == 403
@@ -171,7 +171,7 @@ async def test_messages_and_clean_completion(client: AsyncClient, orgs: dict[str
     await client.post(
         f"/api/orders/{oid}/transport", json={"mode": "self", "cost": 0}, headers=rest
     )
-    await client.post(f"/api/orders/{oid}/transport/accept", headers=ngo)
+    await client.post(f"/api/orders/{oid}/transport/accept", json={"version": 1}, headers=ngo)
     await client.post(f"/api/orders/{oid}/ready", headers=rest)
     await client.post(f"/api/orders/{oid}/picked-up", headers=rest)
     ok = {"qty_received": 9, "condition": "concerns"}  # 90%: no dispute
@@ -186,9 +186,63 @@ async def test_messages_and_clean_completion(client: AsyncClient, orgs: dict[str
     await client.post(
         f"/api/orders/{o2['id']}/transport", json={"mode": "self", "cost": 0}, headers=ngo
     )
-    await client.post(f"/api/orders/{o2['id']}/transport/accept", headers=rest)
+    await client.post(f"/api/orders/{o2['id']}/transport/accept", json={"version": 1}, headers=rest)
     await client.post(f"/api/orders/{o2['id']}/ready", headers=rest)
     await client.post(f"/api/orders/{o2['id']}/picked-up", headers=ngo)
     bad = {"qty_received": 2, "condition": "unsafe"}
     r = await client.post(f"/api/orders/{o2['id']}/receive", json=bad, headers=ngo)
     assert r.json()["status"] == "disputed"
+
+
+async def test_accepting_a_stale_transport_proposal(
+    client: AsyncClient, orgs: dict[str, H]
+) -> None:
+    rest, ngo = orgs["rest"], orgs["ngo"]
+    lid = await post_listing(client, rest)
+    r = await client.post("/api/orders", json={"listing_id": lid, "qty": 2}, headers=ngo)
+    oid = r.json()["id"]
+    await client.post(f"/api/orders/{oid}/accept", json={"qty": 2}, headers=rest)
+    url = f"/api/orders/{oid}/transport"
+    r = await client.post(url, json={"mode": "rider", "cost": 100}, headers=rest)
+    assert r.json()["transport_version"] == 1
+    r = await client.post(url, json={"mode": "rider", "cost": 300}, headers=rest)  # raised price
+    assert r.json()["transport_version"] == 2
+    r = await client.post(f"{url}/accept", json={"version": 1}, headers=ngo)
+    assert (r.status_code, r.json()["detail"]) == (409, "proposal_changed")
+    r = await client.post(f"{url}/accept", json={"version": 2}, headers=ngo)
+    assert (r.json()["status"], r.json()["transport_cost"]) == ("transport_agreed", 300)
+
+
+async def test_crossed_group_orders_never_deadlock(
+    client: AsyncClient, orgs: dict[str, H], db: AsyncSession
+) -> None:
+    a = await post_listing(client, orgs["rest"], quantity=5)
+    b = await post_listing(client, orgs["rest"], quantity=5)
+    for _ in range(5):  # the race is timing-dependent; a few rounds make a deadlock likely
+        rs = await asyncio.gather(
+            client.post(
+                "/api/orders/group",
+                json={"items": [{"listing_id": a, "qty": 1}, {"listing_id": b, "qty": 1}]},
+                headers=orgs["ngo"],
+            ),
+            client.post(
+                "/api/orders/group",
+                json={"items": [{"listing_id": b, "qty": 1}, {"listing_id": a, "qty": 1}]},
+                headers=orgs["ngo2"],
+            ),
+        )
+        assert all(r.status_code in (201, 409) for r in rs), [r.text for r in rs]
+        if rs[1].status_code == 201:  # response keeps the request's order, not the lock order
+            assert [o["listing_id"] for o in rs[1].json()] == [b, a]
+
+
+async def test_order_post_is_idempotent(
+    client: AsyncClient, orgs: dict[str, H], db: AsyncSession
+) -> None:
+    lid = await post_listing(client, orgs["rest"], quantity=5)
+    h = {**orgs["ngo"], "Idempotency-Key": "0b7f3c1e-7d2a-4c55-9a51-3f6a1e2d4b10"}
+    r1 = await client.post("/api/orders", json={"listing_id": lid, "qty": 2}, headers=h)
+    r2 = await client.post("/api/orders", json={"listing_id": lid, "qty": 2}, headers=h)
+    assert (r1.status_code, r2.status_code) == (201, 201)
+    assert r1.json()["id"] == r2.json()["id"]
+    assert await remaining(db, lid) == 3  # claimed once

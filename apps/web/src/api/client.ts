@@ -1,6 +1,8 @@
 // shortcut: hand-written types for the few auth endpoints; generate from /api/openapi.json
 // once openapi-typescript supports TypeScript 7 (or when the API surface grows in Phase 1).
 export type User = { id: string; phone: string; locale: string }
+/** A cursor-paginated list (API `app/pagination.py`): pass `next_cursor` back as `?cursor=`. */
+export type Page<T> = { items: T[]; next_cursor: string | null }
 type TokenOut = { access_token: string; user: User }
 
 export const ORG_TYPES = ['restaurant', 'ngo', 'orphanage', 'community_kitchen'] as const
@@ -245,6 +247,8 @@ export type Order = {
   rider_name: string | null
   rider_phone: string | null
   transport_proposed_by: string | null
+  /** Bumped on every proposal; acceptTransport sends it back (409 proposal_changed if stale). */
+  transport_version: number
   transport_agreed_at: string | null
   picked_up_at: string | null
   qty_received: number | null
@@ -486,7 +490,8 @@ export const api = {
     post<OrderDetail>(`/orders/${id}/cancel`, { reason }),
   proposeTransport: (id: string, body: TransportIn) =>
     post<OrderDetail>(`/orders/${id}/transport`, body),
-  acceptTransport: (id: string) => post<OrderDetail>(`/orders/${id}/transport/accept`),
+  acceptTransport: (id: string, version: number) =>
+    post<OrderDetail>(`/orders/${id}/transport/accept`, { version }),
   markReady: (id: string) => post<OrderDetail>(`/orders/${id}/ready`),
   markPickedUp: (id: string) => post<OrderDetail>(`/orders/${id}/picked-up`),
   async receive(

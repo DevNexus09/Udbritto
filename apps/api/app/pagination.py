@@ -1,0 +1,50 @@
+"""Cursor pagination, newest first (PLAN X5): `?cursor=&limit=` → `{items, next_cursor}`.
+The cursor is the last row's (created_at, id), so inserts between pages never shift or repeat."""
+
+import base64
+from datetime import datetime
+from typing import Any
+
+from fastapi import HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import Select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+class Page[T](BaseModel):
+    items: list[T]
+    next_cursor: str | None
+
+
+class PageParams(BaseModel):
+    cursor: str | None = None
+    limit: int = 30
+
+
+def page_params(
+    cursor: str | None = Query(None, max_length=200), limit: int = Query(30, ge=1, le=100)
+) -> PageParams:
+    return PageParams(cursor=cursor, limit=limit)
+
+
+def _encode(row: Any) -> str:
+    return base64.urlsafe_b64encode(f"{row.created_at.isoformat()}|{row.id}".encode()).decode()
+
+
+def _decode(cursor: str, model: Any) -> tuple[datetime, Any]:
+    try:
+        at, _, id_ = base64.urlsafe_b64decode(cursor.encode()).decode().partition("|")
+        return datetime.fromisoformat(at), model.id.type.python_type(id_)
+    except ValueError:
+        raise HTTPException(400, "cursor_invalid") from None
+
+
+async def paginate(db: AsyncSession, stmt: Select[Any], model: Any, p: PageParams) -> Page[Any]:
+    """`stmt` selects `model` rows (with any filters); `model` needs created_at and id columns."""
+    if p.cursor:
+        stmt = stmt.where(tuple_(model.created_at, model.id) < tuple_(*_decode(p.cursor, model)))
+    stmt = stmt.order_by(model.created_at.desc(), model.id.desc()).limit(p.limit + 1)
+    rows = list((await db.scalars(stmt)).all())
+    more = len(rows) > p.limit
+    rows = rows[: p.limit]
+    return Page(items=rows, next_cursor=_encode(rows[-1]) if more else None)
