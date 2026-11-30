@@ -1,14 +1,19 @@
 """Bangla/Banglish surplus message -> draft listing. A manager reviews it before publishing."""
 
+import hashlib
 import logging
-from datetime import date, datetime
+import uuid
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 
 from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.models import AuditLog
 from app.qty import UNIT_STEP, to_step
 from app.schemas.listings import Allergen, Unit
 from app.services.safety_rules import DHAKA, Kind, SafetyError, Storage, deadline_cap
@@ -133,3 +138,34 @@ def apply_safety(
         uncertain.add("deadline")
     draft.uncertain_fields = sorted(uncertain)
     return draft, cap, clamped
+
+
+async def take_parse_quota(
+    db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
+) -> AuditLog | None:
+    """Count one AI parse against the org's daily quota, shared by the parse endpoint and the
+    assistant's draft tool (PLAN L7, AI2). None = used up. Commits before the paid call, so
+    failed calls count too; the caller fills `detail` afterwards."""
+    now = datetime.now(UTC)
+    # Count and insert under a per-org lock, so parallel parses can't both see "29 used".
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"ai_parse:{org_id}"))))
+    used = await db.scalar(
+        select(func.count()).where(
+            AuditLog.action == "ai.parse_listing",
+            AuditLog.entity_id == str(org_id),
+            AuditLog.at > now - timedelta(days=1),
+        )
+    )
+    if (used or 0) >= get_settings().ai_parses_per_org_per_day:
+        await db.commit()  # releases the lock; not rollback, which would expire loaded rows
+        return None
+    log = AuditLog(actor_id=user_id, action="ai.parse_listing", entity_id=str(org_id), detail={})
+    db.add(log)
+    await db.commit()
+    return log
+
+
+def parse_detail(text: str, draft: ListingDraft) -> dict[str, object]:
+    """Draft kept for the AI edit rate; the raw text only as a fingerprint (privacy)."""
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    return {"chars": len(text), "sha256": digest, "draft": draft.model_dump(mode="json")}

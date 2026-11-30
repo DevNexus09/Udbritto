@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Navigate, useNavigate } from 'react-router'
 import { api, ApiError, ORG_TYPES, type OrgType } from '../api/client'
 import { useAuth } from '../auth'
+import { FieldErr, useFieldErrors } from '../components/FormBits'
 import { MapPicker, type LatLng } from '../components/MapPicker'
 import { errorBox, input, primaryBtn } from '../ui'
 
@@ -20,6 +21,7 @@ export function Onboarding() {
   const [pin, setPin] = useState<LatLng | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const fe = useFieldErrors()
 
   if (!user) return <Navigate to="/login" replace />
 
@@ -28,6 +30,7 @@ export function Onboarding() {
     if (!pin) return setError('pin_required')
     setBusy(true)
     setError(null)
+    fe.clear()
     try {
       await api.createOrg({
         type,
@@ -44,13 +47,14 @@ export function Onboarding() {
       setError(
         err instanceof ApiError ? (err.status === 422 ? 'invalid_form' : err.code) : 'unknown',
       )
+      fe.take(err)
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-5">
+    <form ref={fe.ref} onSubmit={onSubmit} className="space-y-5">
       <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
         {t('org.signupTitle')}
       </h2>
@@ -74,9 +78,11 @@ export function Onboarding() {
           className={input}
           required
           minLength={2}
+{...fe.bind('name_bn')}
           value={nameBn}
           onChange={(e) => setNameBn(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="name_bn" />
       </label>
       <label className="block space-y-2">
         <span>{t('org.nameEn')}</span>
@@ -95,18 +101,22 @@ export function Onboarding() {
           required
           minLength={5}
           rows={2}
+{...fe.bind('address')}
           value={address}
           onChange={(e) => setAddress(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="address" />
       </label>
       <label className="block space-y-2">
         <span>{t('org.zone')}</span>
         <input
           className={input}
+{...fe.bind('zone')}
           value={zone}
           placeholder={t('org.zonePlaceholder')}
           onChange={(e) => setZone(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="zone" />
       </label>
 
       <label className="block space-y-2">
@@ -119,9 +129,11 @@ export function Onboarding() {
           required
           maxLength={32}
           placeholder="01XXXXXXXXX"
+{...fe.bind('contact_phone')}
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="contact_phone" />
         <span className="block text-sm text-gray-500">{t('org.contactPhoneHint')}</span>
       </label>
       <label className="block space-y-2">
@@ -132,9 +144,11 @@ export function Onboarding() {
           inputMode="tel"
           maxLength={32}
           placeholder="01XXXXXXXXX"
+{...fe.bind('contact_phone_alt')}
           value={phoneAlt}
           onChange={(e) => setPhoneAlt(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="contact_phone_alt" />
       </label>
 
       {error && (

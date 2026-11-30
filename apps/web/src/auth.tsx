@@ -1,5 +1,7 @@
-import { createContext, use, useEffect, useState, type ReactNode } from 'react'
-import { api, ApiError, refresh, type User } from './api/client'
+import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router'
+import { api, ApiError, hadSession, isAborted, onUnauthorized, refresh, type User } from './api/client'
+import { useFieldErrors } from './components/FormBits'
 import { forgetPush } from './push'
 
 type AuthState = {
@@ -13,14 +15,32 @@ const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
-  const [ready, setReady] = useState(false)
+  // Never signed in on this browser: nothing to restore, render at once.
+  const [ready, setReady] = useState(() => !hadSession())
+  const navigate = useNavigate()
+  const signedIn = useRef(false)
+  useEffect(() => {
+    signedIn.current = user !== null
+  }, [user])
 
   useEffect(() => {
+    if (!hadSession()) return
     void refresh().then((u) => {
       setUser(u)
       setReady(true)
     })
   }, [])
+
+  // The refresh cookie expired or was revoked mid-session: back to login, saying why.
+  useEffect(() => {
+    onUnauthorized(() => {
+      if (!signedIn.current) return // logged-out visitors just see the page's own error
+      signedIn.current = false
+      setUser(null)
+      void navigate('/login?expired=1', { replace: true })
+    })
+    return () => onUnauthorized(null)
+  }, [navigate])
 
   async function logout() {
     await api.logout(await forgetPush()) // this device stops getting the user's notifications
@@ -48,20 +68,23 @@ export function passwordProblem(password: string, username = '', email = ''): st
   return n < 10 || n > 128 || same ? 'password_weak' : null
 }
 
-/** Busy flag + translated error code around one async form action. */
+/** Busy flag + translated error code (+ 422 field errors in `fe`) around one form action. */
 export function useSubmit() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const fe = useFieldErrors()
   async function run(fn: () => Promise<void>) {
     setBusy(true)
     setError(null)
+    fe.clear()
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof ApiError ? e.code : 'unknown')
+      if (!isAborted(e)) setError(e instanceof ApiError ? e.code : 'unknown')
+      fe.take(e)
     } finally {
       setBusy(false)
     }
   }
-  return { busy, error, setError, run }
+  return { busy, error, setError, run, fe }
 }

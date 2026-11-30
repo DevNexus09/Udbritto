@@ -14,6 +14,7 @@ import {
   type Storage,
   type Unit,
 } from '../api/client'
+import { FieldErr, useFieldErrors } from './FormBits'
 import { fmtTime, fromLocal, toLocal } from '../i18n'
 import { compressPhoto } from '../photo'
 import { errorBox, input, primaryBtn } from '../ui'
@@ -81,6 +82,7 @@ export function ListingForm({
   const [deadline, setDeadline] = useState(toLocal(initial?.deadline))
   const [hygiene, setHygiene] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const fe = useFieldErrors()
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -125,6 +127,7 @@ export function ListingForm({
     if (cap && deadline && new Date(deadline) > cap) return setError('deadline_past_cap')
     setBusy(true)
     setError(null)
+    fe.clear()
     try {
       await onSubmit({
         kind,
@@ -144,6 +147,7 @@ export function ListingForm({
       })
     } catch (err) {
       setError(err instanceof ApiError ? err.code : 'unknown')
+      fe.take(err)
     } finally {
       setBusy(false)
     }
@@ -151,7 +155,7 @@ export function ListingForm({
 
   const label = 'block space-y-2'
   return (
-    <form onSubmit={submit} className="space-y-5">
+    <form ref={fe.ref} onSubmit={submit} className="space-y-5">
       {notice}
       <fieldset className={`flex gap-2 rounded-xl ${mark('kind')}`}>
         <legend className="mb-2">{t('listing.kind')}</legend>
@@ -169,9 +173,11 @@ export function ListingForm({
           className={`${input} ${mark('title_bn')}`}
           required
           minLength={2}
+          {...fe.bind('title_bn')}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="title_bn" />
       </label>
 
       <div className="flex gap-2">
@@ -182,9 +188,11 @@ export function ListingForm({
             type="number"
             {...qtyInput(unit)}
             required
+            {...fe.bind('quantity')}
             value={quantity}
             onChange={(e) => setQuantity(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="quantity" />
         </label>
         <label className={`${label} flex-1`}>
           <span>{t('listing.unit')}</span>
@@ -220,9 +228,11 @@ export function ListingForm({
               inputMode="numeric"
               min="1"
               required
+              {...fe.bind('price_per_unit')}
               value={price}
               onChange={(e) => setPrice(e.target.value)}
             />
+            <FieldErr fields={fe.fields} name="price_per_unit" />
           </label>
         )}
       </div>
@@ -249,9 +259,11 @@ export function ListingForm({
             className={`${input} ${mark('cooked_at')}`}
             type="datetime-local"
             required
+            {...fe.bind('cooked_at')}
             value={cookedAt}
             onChange={(e) => setCookedAt(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="cooked_at" />
         </label>
       )}
       {base === 'expiry_date' && (
@@ -261,9 +273,11 @@ export function ListingForm({
             className={input}
             type="date"
             required
+            {...fe.bind('expiry_date')}
             value={expiry}
             onChange={(e) => setExpiry(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="expiry_date" />
         </label>
       )}
 
@@ -273,9 +287,11 @@ export function ListingForm({
           className={input}
           type="datetime-local"
           required
+          {...fe.bind('pickup_from')}
           value={pickupFrom}
           onChange={(e) => setPickupFrom(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="pickup_from" />
       </label>
       <label className={label}>
         <span>{t('listing.deadline')}</span>
@@ -284,9 +300,11 @@ export function ListingForm({
           type="datetime-local"
           required
           max={cap ? toLocal(cap.toISOString()) : undefined}
+          {...fe.bind('deadline')}
           value={deadline}
           onChange={(e) => setDeadline(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="deadline" />
         {cap && (
           <span className="text-sm text-gray-600">
             {t('listing.cap', { time: fmtTime(cap.toISOString()) })}
@@ -317,9 +335,11 @@ export function ListingForm({
         <textarea
           className={input}
           rows={2}
+          {...fe.bind('description')}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />
+        <FieldErr fields={fe.fields} name="description" />
       </label>
 
       <div className="space-y-2">

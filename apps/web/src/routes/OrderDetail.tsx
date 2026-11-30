@@ -5,6 +5,7 @@ import {
   api,
   qtyInput,
   ApiError,
+  isAborted,
   CONDITIONS,
   DELIVERY_MODES,
   type Condition,
@@ -14,6 +15,7 @@ import {
   type OrderDetail as Detail,
 } from '../api/client'
 import { useAuth } from '../auth'
+import { FieldErr, useFieldErrors } from '../components/FormBits'
 import { digits, fmtTime } from '../i18n'
 import { compressPhoto } from '../photo'
 import { errorBox, input, outlineBtn, primaryBtn } from '../ui'
@@ -46,11 +48,28 @@ function ContactCard({ title, c }: { title: string; c: Contact }) {
   )
 }
 
+/** Runs `fn` now and every POLL_MS while the tab is visible, and again when it comes back. */
+function useVisiblePoll(fn: () => void) {
+  useEffect(() => {
+    fn()
+    const id = setInterval(() => document.visibilityState === 'visible' && fn(), POLL_MS)
+    const onVis = () => document.visibilityState === 'visible' && fn()
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [fn])
+}
+
 function Messages({ orderId }: { orderId: string }) {
   const { t } = useTranslation()
   const [msgs, setMsgs] = useState<Message[]>([])
   const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
   const last = useRef(0)
+  const list = useRef<HTMLUListElement>(null)
 
   const poll = useCallback(() => {
     api.messages(orderId, last.current).then(
@@ -63,24 +82,31 @@ function Messages({ orderId }: { orderId: string }) {
       () => undefined,
     ) // a missed poll is retried in 15 s
   }, [orderId])
+  useVisiblePoll(poll)
   useEffect(() => {
-    poll()
-    const id = setInterval(poll, POLL_MS)
-    return () => clearInterval(id)
-  }, [poll])
+    list.current?.scrollTo({ top: list.current.scrollHeight })
+  }, [msgs])
 
   async function send(e: FormEvent) {
     e.preventDefault()
-    if (!text.trim()) return
-    await api.sendMessage(orderId, text.trim()).catch(() => undefined)
-    setText('')
-    poll()
+    if (!text.trim() || sending) return
+    setSending(true)
+    setSendError(null)
+    try {
+      await api.sendMessage(orderId, text.trim())
+      setText('') // only once it's sent: a failed send keeps the text to retry
+      poll()
+    } catch (err) {
+      setSendError(err instanceof ApiError ? err.code : 'unknown')
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
     <section className={box}>
       <h3 className="font-semibold">{t('order.messages')}</h3>
-      <ul className="max-h-64 space-y-2 overflow-y-auto">
+      <ul ref={list} className="max-h-64 space-y-2 overflow-y-auto" aria-live="polite">
         {msgs.map((m) => (
           <li key={m.id} className="text-sm">
             <span className="font-semibold">{t(`order.from.${m.side}`)}:</span> {m.body}
@@ -95,10 +121,19 @@ function Messages({ orderId }: { orderId: string }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" className="rounded-xl bg-green-700 px-4 text-white">
+        <button
+          type="submit"
+          disabled={sending || !text.trim()}
+          className="rounded-xl bg-green-700 px-4 text-white disabled:opacity-60"
+        >
           {t('order.send')}
         </button>
       </form>
+      {sendError && (
+        <p role="alert" className={errorBox}>
+          {t(`errors.${sendError}`, { defaultValue: t('errors.unknown') })}
+        </p>
+      )}
     </section>
   )
 }
@@ -124,36 +159,50 @@ export function OrderDetail() {
   const [note, setNote] = useState('')
   const [billable, setBillable] = useState('')
 
-  const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
+  const fe = useFieldErrors<HTMLDivElement>()
+  const fail = (e: unknown) => isAborted(e) || setError(e instanceof ApiError ? e.code : 'unknown')
+  const seeded = useRef(false)
   useEffect(() => {
-    if (user)
-      api.order(id).then((x) => {
-        setO(x)
+    seeded.current = false // another order: seed its inputs afresh
+  }, [id])
+  // The other side may act at any time: re-read the order while the page is visible.
+  // Form inputs are seeded once, so a poll never wipes what the user is typing.
+  const poll = useCallback(() => {
+    if (!user) return
+    api.order(id).then((x) => {
+      setO(x)
+      if (!seeded.current) {
+        seeded.current = true
         setQty(String(x.qty_requested))
         setReceived(String(x.qty_accepted ?? ''))
-      }, fail)
+      }
+    }, (e) => seeded.current || fail(e)) // a missed poll is retried in 15 s
   }, [user, id])
+  useVisiblePoll(poll)
 
   if (!user) return <Navigate to="/login" replace />
 
-  async function act(call: () => Promise<Detail>) {
+  async function act(call: () => Promise<Detail>, ask?: string) {
+    if (ask && !window.confirm(t(ask))) return // shortcut: native confirm; a sheet if pilots ask
     setBusy(true)
     setError(null)
+    fe.clear()
     try {
       const x = await call()
       setO(x)
       setReceived(String(x.qty_accepted ?? ''))
     } catch (e) {
       fail(e)
+      fe.take(e)
       // A counter-offer landed meanwhile: show it, with the error asking to accept again.
       if (e instanceof ApiError && e.code === 'proposal_changed') api.order(id).then(setO, () => {})
     } finally {
       setBusy(false)
     }
   }
-  const submit = (call: () => Promise<Detail>) => (e: FormEvent) => {
+  const submit = (call: () => Promise<Detail>, ask?: string) => (e: FormEvent) => {
     e.preventDefault()
-    void act(call)
+    void act(call, ask)
   }
 
   const header = (
@@ -199,18 +248,31 @@ export function OrderDetail() {
             {...qtyInput(o.unit)}
             max={o.qty_requested}
             required
+{...fe.bind('qty')}
             value={qty}
             onChange={(e) => setQty(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="qty" />
         </label>
         <button type="submit" disabled={busy} className={primaryBtn}>
           {t('order.accept')}
         </button>
+        <label className="block space-y-1">
+          <span>{t('order.declineReason')}</span>
+          <input
+            className={input}
+            maxLength={300}
+            {...fe.bind('reason')}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <FieldErr fields={fe.fields} name="reason" />
+        </label>
         <button
           type="button"
           disabled={busy}
           className={secondaryBtn}
-          onClick={() => void act(() => api.declineOrder(o.id, reason))}
+          onClick={() => void act(() => api.declineOrder(o.id, reason), 'order.confirmDecline')}
         >
           {t('order.decline')}
         </button>
@@ -270,9 +332,11 @@ export function OrderDetail() {
               inputMode="numeric"
               min="0"
               required
+{...fe.bind('cost')}
               value={cost}
               onChange={(e) => setCost(e.target.value)}
             />
+            <FieldErr fields={fe.fields} name="cost" />
           </label>
           {mode === 'rider' && (
             <>
@@ -320,7 +384,7 @@ export function OrderDetail() {
         type="button"
         disabled={busy}
         className={primaryBtn}
-        onClick={() => void act(() => api.markReady(o.id))}
+        onClick={() => void act(() => api.markReady(o.id), 'order.confirmReady')}
       >
         {t('order.markReady')}
       </button>,
@@ -333,7 +397,7 @@ export function OrderDetail() {
         type="button"
         disabled={busy}
         className={primaryBtn}
-        onClick={() => void act(() => api.markPickedUp(o.id))}
+        onClick={() => void act(() => api.markPickedUp(o.id), 'order.confirmPickedUp')}
       >
         {t('order.markPickedUp')}
       </button>,
@@ -362,9 +426,11 @@ export function OrderDetail() {
             min={0}
             max={o.qty_accepted ?? undefined}
             required
+{...fe.bind('qty_received')}
             value={received}
             onChange={(e) => setReceived(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="qty_received" />
         </label>
         <fieldset className="space-y-2">
           <legend>{t('order.condition')}</legend>
@@ -395,16 +461,22 @@ export function OrderDetail() {
     (o.side === 'recipient' || (o.side === 'donor' && o.status !== 'requested'))
   if (canCancel)
     sections.push(
-      <form key="cancel" className={box} onSubmit={submit(() => api.cancelOrder(o.id, reason))}>
+      <form
+        key="cancel"
+        className={box}
+        onSubmit={submit(() => api.cancelOrder(o.id, reason), 'order.confirmCancel')}
+      >
         <label className="block space-y-1">
           <span>{t('order.cancelReason')}</span>
           <input
             className={input}
             required
             minLength={2}
+            {...fe.bind('reason')}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="reason" />
         </label>
         <button type="submit" disabled={busy} className="text-red-800 underline">
           {t('order.cancel')}
@@ -425,9 +497,11 @@ export function OrderDetail() {
             className={input}
             required
             minLength={2}
+{...fe.bind('note')}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="note" />
         </label>
         {o.unit_price > 0 && (
           <label className="block space-y-1">
@@ -439,9 +513,11 @@ export function OrderDetail() {
               min={0}
               max={o.qty_received ?? undefined}
               placeholder={digits(String(o.qty_received ?? 0))}
+{...fe.bind('billable_qty')}
               value={billable}
               onChange={(e) => setBillable(e.target.value)}
             />
+            <FieldErr fields={fe.fields} name="billable_qty" />
             <span className="block text-sm text-gray-600">{t('order.billableHelp')}</span>
           </label>
         )}
@@ -456,7 +532,7 @@ export function OrderDetail() {
       ? t('order.qtyRequested', { qty: digits(String(o.qty_requested)), unit })
       : t('order.qtyAccepted', { qty: digits(String(o.qty_accepted)), unit })
   return (
-    <div className="space-y-4">
+    <div ref={fe.ref} className="space-y-4">
       {header}
       {/* Desktop: order details on the left, the message thread pinned on the right. */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">

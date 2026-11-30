@@ -1,5 +1,6 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ApiError } from '../api/client'
 import { errorBox, input } from '../ui'
 
 /** Props a Field hands its input: the label points at `id`, the hint describes it. */
@@ -100,5 +101,46 @@ export function PasswordInput({ label, value, onChange, autoComplete, hint }: Pa
         </p>
       )}
     </div>
+  )
+}
+
+// Pydantic error type -> errors.field.<key> (W3).
+const FIELD_MSG: Record<string, string> = {
+  missing: 'missing',
+  string_too_short: 'too_short',
+  string_too_long: 'too_long',
+  greater_than: 'too_small',
+  greater_than_equal: 'too_small',
+  less_than: 'too_large',
+  less_than_equal: 'too_large',
+}
+
+/** Server-side (422) field errors for one form: `bind(name)` on the input, `<FieldErr>` under
+ * it. The first invalid field inside `ref` gets focus when errors arrive. */
+export function useFieldErrors<T extends HTMLElement = HTMLFormElement>() {
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const ref = useRef<T>(null)
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }, [fields])
+  return {
+    fields,
+    ref,
+    take: (e: unknown) => setFields(e instanceof ApiError ? e.fields : {}),
+    clear: () => setFields({}),
+    bind: (name: string) =>
+      name in fields
+        ? { name, 'aria-invalid': true as const, 'aria-describedby': `fe-${name}` }
+        : { name },
+  }
+}
+
+export function FieldErr({ fields, name }: { fields: Record<string, string>; name: string }) {
+  const { t } = useTranslation()
+  if (!(name in fields)) return null
+  return (
+    <span id={`fe-${name}`} className="block text-sm text-red-700">
+      {t(`errors.field.${FIELD_MSG[fields[name]] ?? 'invalid'}`)}
+    </span>
   )
 }

@@ -211,3 +211,46 @@ async def test_chat_stops_on_disconnect_and_hides_tool_errors(
 
     events = [e async for e in chat(tools, [{"role": "user", "content": "x"}], gone)]
     assert events == [] and len(bodies) == 1  # one round, then no more paid calls
+
+
+async def test_draft_listing_shares_parse_quota_and_draft_budget(
+    orgs: dict[str, H],  # noqa: F811
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    async def fake_parse(text: str, now: datetime) -> Any:
+        calls.append(text)
+        raise AssertionError("no Claude call at quota")
+
+    monkeypatch.setattr("app.services.assistant.parse_listing", fake_parse)
+    monkeypatch.setattr(get_settings(), "ai_parses_per_org_per_day", 0)
+    rest = await tools_for(db, "+8801722222222")
+    assert (await rest.draft_listing("৪০ প্লেট বিরিয়ানি")).startswith("quota_exceeded")
+    assert calls == [] and rest.cards == []
+
+    # Two drafts per message, whatever the kind; the third is refused before any work.
+    assert (await rest.draft_listing("x")).startswith("quota_exceeded")
+    third = await rest.draft_need("cooked_meal", "x", 1, "portion", 0, 1)
+    assert third.startswith("draft_limit") and rest.cards == []
+
+
+async def test_other_orgs_text_is_wrapped_for_the_model(
+    client: AsyncClient,
+    orgs: dict[str, H],  # noqa: F811
+    db: AsyncSession,
+) -> None:
+    lid = await post_listing(client, orgs["rest"])
+    ngo = await tools_for(db, "+8801733333333")
+    out = json.loads(await ngo.search_offers("cooked_meal", 10, "portion", 5000))
+    part = out[0]["parts"][0]
+    assert part["listing_id"] == lid
+    assert part["title_bn"].startswith("<<user_text>>")
+    assert part["org_name_bn"].endswith("<</user_text>>")
+    # The card the user sees keeps the plain text.
+    assert "<<" not in ngo.cards[0]["matches"][0]["parts"][0]["title_bn"]
+
+    r = await client.post("/api/orders", json={"listing_id": lid, "qty": 5}, headers=orgs["ngo"])
+    assert r.status_code == 201
+    assert json.loads(await ngo.get_my_orders())[0]["title"].startswith("<<user_text>>")

@@ -15,7 +15,7 @@ import pytest
 from app.services.listing_parser import ListingDraft, parse_listing
 
 CASES = Path(__file__).with_name("listings_bn.jsonl")
-FIELDS = ("kind", "quantity", "price_per_unit", "deadline")
+FIELDS = ("kind", "quantity", "price_per_unit", "deadline", "unit")  # unit only where given
 TARGET = 0.9  # PLAN §6 Phase 3 exit check
 
 
@@ -39,14 +39,18 @@ async def test_field_accuracy() -> None:
 
     drafts = await asyncio.gather(*(run(c) for c in cases))
     score = {f: 0 for f in FIELDS}
+    seen = {f: 0 for f in FIELDS}
     for case, d in zip(cases, drafts, strict=True):
         for f in FIELDS:
+            if f not in case["expect"]:
+                continue
+            seen[f] += 1
             if _same(f, d, case["expect"][f]):
                 score[f] += 1
             else:
                 print(
                     f"MISS {f}: want {case['expect'][f]!r} got {getattr(d, f)!r} | {case['text']}"
                 )
-    acc = {f: n / len(cases) for f, n in score.items()}
+    acc = {f: n / seen[f] for f, n in score.items()}
     print("accuracy:", {f: f"{a:.0%}" for f, a in acc.items()})
     assert all(a >= TARGET for a in acc.values()), acc

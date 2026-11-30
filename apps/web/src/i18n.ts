@@ -1,16 +1,21 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import bn from './locales/bn.json'
-import en from './locales/en.json'
-
-const saved = localStorage.getItem('lang')
 
 void i18n.use(initReactI18next).init({
-  resources: { bn: { translation: bn }, en: { translation: en } },
-  lng: saved === 'en' ? 'en' : 'bn',
+  resources: { bn: { translation: bn } }, // English loads on demand: most users never need it
+  lng: 'bn',
   fallbackLng: 'bn',
   interpolation: { escapeValue: false },
 })
+
+export async function setLang(lng: 'bn' | 'en'): Promise<void> {
+  if (lng === 'en' && !i18n.hasResourceBundle('en', 'translation'))
+    i18n.addResourceBundle('en', 'translation', (await import('./locales/en.json')).default)
+  await i18n.changeLanguage(lng)
+}
+
+if (localStorage.getItem('lang') === 'en') void setLang('en')
 
 i18n.on('languageChanged', (lng) => {
   localStorage.setItem('lang', lng)

@@ -9,3 +9,6 @@ node_modules/
 dist/
 dev-dist/
 *.log
+test-results/
+playwright-report/
+.lighthouseci/

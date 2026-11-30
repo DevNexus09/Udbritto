@@ -1,17 +1,31 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type KeyboardEvent,
+  type SetStateAction,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
-import { api, ApiError, type ChatCard } from '../api/client'
+import { api, ApiError, isAborted, type ChatCard } from '../api/client'
 import { digits, fmtTime } from '../i18n'
 import { input } from '../ui'
 import { MatchCard } from './MatchCard'
 
-type Turn = {
+export type Turn = {
+  id: number
   role: 'user' | 'assistant'
   text: string
   cards: ChatCard[]
   error?: string
+  pending?: boolean // the reply is still streaming
 }
+
+let nextId = 1
+// Module-level, so Stop still works after the dialog was closed and reopened mid-answer.
+let inflight: AbortController | null = null
 
 function Card({ card, close }: { card: ChatCard; close: () => void }) {
   const { t } = useTranslation()
@@ -71,6 +85,7 @@ function Card({ card, close }: { card: ChatCard; close: () => void }) {
             onClick={() =>
               go('/listings/new', {
                 parsed: {
+                  parse_id: card.parse_id,
                   draft: card.draft,
                   cap: card.cap,
                   clamped: card.clamped,
@@ -100,12 +115,21 @@ function Card({ card, close }: { card: ChatCard; close: () => void }) {
   }
 }
 
-export function AssistantChat({ close }: { close: () => void }) {
+export function AssistantChat({
+  close,
+  history,
+}: {
+  close: () => void
+  history: [Turn[], Dispatch<SetStateAction<Turn[]>>]
+}) {
   const { t } = useTranslation()
-  const [turns, setTurns] = useState<Turn[]>([])
+  const [turns, setTurns] = history
   const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
+  const busy = turns.at(-1)?.pending === true
+  const dialog = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
   const end = useRef<HTMLDivElement>(null)
+  useEffect(() => field.current?.focus(), [])
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
   }, [turns])
@@ -117,25 +141,50 @@ export function AssistantChat({ close }: { close: () => void }) {
   async function send(msg: string) {
     if (!msg.trim() || busy) return
     setText('')
-    setBusy(true)
+    const ctl = new AbortController()
+    inflight = ctl
     setTurns((ts) => [
       ...ts,
-      { role: 'user', text: msg, cards: [] },
-      { role: 'assistant', text: '', cards: [] },
+      { id: nextId++, role: 'user', text: msg, cards: [] },
+      { id: nextId++, role: 'assistant', text: '', cards: [], pending: true },
     ])
     try {
-      await api.assistantChat(msg, (e) => {
-        if (e.type === 'text') patch((x) => ({ ...x, text: x.text + e.text }))
-        else if (e.type === 'card') patch((x) => ({ ...x, cards: [...x.cards, e.card] }))
-        else if (e.type === 'error') patch((x) => ({ ...x, error: e.code }))
-      })
+      await api.assistantChat(
+        msg,
+        (e) => {
+          if (e.type === 'text') patch((x) => ({ ...x, text: x.text + e.text }))
+          else if (e.type === 'card') patch((x) => ({ ...x, cards: [...x.cards, e.card] }))
+          else if (e.type === 'error') patch((x) => ({ ...x, error: e.code }))
+        },
+        ctl.signal,
+      )
     } catch (e) {
       patch((x) => ({
         ...x,
-        error: e instanceof ApiError ? e.code : 'unknown',
+        error: isAborted(e) ? 'stopped' : e instanceof ApiError ? e.code : 'unknown',
       }))
     } finally {
-      setBusy(false)
+      patch((x) => ({ ...x, pending: false }))
+      if (inflight === ctl) inflight = null
+    }
+  }
+
+  // Escape closes; Tab stays inside the dialog (it is modal).
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape') return close()
+    if (e.key !== 'Tab' || !dialog.current) return
+    const els = [
+      ...dialog.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), a[href]',
+      ),
+    ]
+    const [first, last] = [els[0], els.at(-1)]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last?.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first?.focus()
     }
   }
 
@@ -148,11 +197,15 @@ export function AssistantChat({ close }: { close: () => void }) {
     ['chat.chipPost', 'chat.chipPostText'],
     ['chat.chipOrders', 'chat.chipOrdersText'],
   ] as const
+  const lastReply = turns.findLastIndex((x) => x.role === 'assistant')
 
   return (
     <div
+      ref={dialog}
       role="dialog"
+      aria-modal="true"
       aria-label={t('chat.title')}
+      onKeyDown={onKeyDown}
       className="fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[85dvh] max-w-md flex-col rounded-t-2xl border border-gray-200 bg-gray-50 shadow-xl lg:inset-x-auto lg:right-8 lg:bottom-8 lg:h-[70dvh] lg:w-[420px] lg:rounded-2xl"
     >
       <header className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
@@ -161,10 +214,15 @@ export function AssistantChat({ close }: { close: () => void }) {
           {t('chat.close')}
         </button>
       </header>
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
+      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
         {turns.length === 0 && <p className="text-gray-700">{t('chat.hello')}</p>}
         {turns.map((turn, i) => (
-          <div key={i} className={turn.role === 'user' ? 'text-right' : 'space-y-2'}>
+          <div
+            key={turn.id}
+            className={turn.role === 'user' ? 'text-right' : 'space-y-2'}
+            // Only the newest reply is announced, not the whole history again.
+            aria-live={i === lastReply ? 'polite' : undefined}
+          >
             {(turn.text || turn.role === 'user') && (
               <p
                 className={`inline-block whitespace-pre-wrap rounded-2xl px-3 py-2 text-left ${turn.role === 'user' ? 'bg-green-700 text-white' : 'bg-white'}`}
@@ -172,23 +230,25 @@ export function AssistantChat({ close }: { close: () => void }) {
                 {turn.text}
               </p>
             )}
-            {turn.role === 'assistant' &&
-              !turn.text &&
-              !turn.error &&
-              busy &&
-              i === turns.length - 1 && <p className="text-gray-500">{t('loading')}</p>}
+            {turn.pending && !turn.text && !turn.error && (
+              <p className="text-gray-500">{t('loading')}</p>
+            )}
             {turn.cards.map((c, j) => (
               <Card key={j} card={c} close={close} />
             ))}
-            {turn.error && (
-              <p
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800"
-              >
-                {turn.error === 'ai_failed'
-                  ? t('chat.failed')
-                  : t(`errors.${turn.error}`, { defaultValue: t('errors.unknown') })}
-              </p>
+            {turn.error === 'stopped' ? (
+              <p className="text-sm text-gray-500">{t('chat.stopped')}</p>
+            ) : (
+              turn.error && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-800"
+                >
+                  {turn.error === 'ai_failed'
+                    ? t('chat.failed')
+                    : t(`errors.${turn.error}`, { defaultValue: t('errors.unknown') })}
+                </p>
+              )
             )}
           </div>
         ))}
@@ -209,6 +269,7 @@ export function AssistantChat({ close }: { close: () => void }) {
       </div>
       <form onSubmit={submit} className="flex gap-2 border-t border-gray-200 p-3">
         <input
+          ref={field}
           className={input}
           value={text}
           maxLength={2000}
@@ -216,13 +277,23 @@ export function AssistantChat({ close }: { close: () => void }) {
           placeholder={t('chat.placeholder')}
           aria-label={t('chat.placeholder')}
         />
-        <button
-          type="submit"
-          disabled={busy || !text.trim()}
-          className="rounded-lg bg-green-700 px-4 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
-        >
-          {t('chat.send')}
-        </button>
+        {busy ? (
+          <button
+            type="button"
+            onClick={() => inflight?.abort()}
+            className="rounded-lg border border-gray-400 bg-white px-4 font-semibold text-gray-800"
+          >
+            {t('chat.stop')}
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!text.trim()}
+            className="rounded-lg bg-green-700 px-4 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
+          >
+            {t('chat.send')}
+          </button>
+        )}
       </form>
     </div>
   )

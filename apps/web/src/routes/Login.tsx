@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Navigate } from 'react-router'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import { api } from '../api/client'
 import { useAuth, useSubmit } from '../auth'
-import { Field, FormError, PasswordInput } from '../components/FormBits'
+import { Field, FormError, Notice, PasswordInput } from '../components/FormBits'
 import { input, primaryBtn } from '../ui'
 
 export const linkCls = 'font-medium text-green-700 hover:text-green-900 hover:underline'
@@ -30,6 +30,7 @@ export function Login() {
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const { busy, error, run } = useSubmit()
+  const expired = useSearchParams()[0].has('expired')
 
   if (user) return <Navigate to="/" replace />
 
@@ -41,6 +42,7 @@ export function Login() {
   return (
     <form onSubmit={onSubmit} className="mx-auto max-w-md space-y-4" noValidate>
       <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('login.title')}</h2>
+      {expired && <Notice>{t('login.expired')}</Notice>}
       <Field label={t('login.loginLabel')}>
         {(field) => (
           <input

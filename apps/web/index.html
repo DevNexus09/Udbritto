@@ -10,7 +10,20 @@
     <title>উদ্বৃত্ত</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- App shell: paints on HTML arrival (system font, no JS) while the bundle and Bengali
+         fonts download over 3G; React replaces it on first render. -->
+    <div id="root">
+      <div
+        style="min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+               justify-content: center; gap: 12px; font-family: system-ui, sans-serif;
+               color: #15803d; text-align: center; padding: 24px"
+      >
+        <p style="font-size: 40px; font-weight: 700; margin: 0">উদ্বৃত্ত</p>
+        <p style="font-size: 18px; color: #4b5563; margin: 0">
+          রেস্তোরাঁর উদ্বৃত্ত খাবার, কাছের রান্নাঘরে।
+        </p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

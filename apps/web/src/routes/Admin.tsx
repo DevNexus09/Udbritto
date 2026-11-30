@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, ORG_STATUSES, type Org, type OrgStatus } from '../api/client'
+import { api, ApiError, isAborted, ORG_STATUSES, type Org, type OrgStatus } from '../api/client'
 import { useAuth } from '../auth'
 import { digits } from '../i18n'
 import { errorBox } from '../ui'
@@ -14,7 +14,12 @@ export function Admin() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.adminOrgs(status).then(setOrgs, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+    // Aborted on tab switch, so a slow answer for the old tab can't overwrite the new one.
+    const ctl = new AbortController()
+    api
+      .adminOrgs(status, ctl.signal)
+      .then(setOrgs, (e) => isAborted(e) || setError(e instanceof ApiError ? e.code : 'unknown'))
+    return () => ctl.abort()
   }, [status])
 
   if (!user) return <Navigate to="/login" replace />

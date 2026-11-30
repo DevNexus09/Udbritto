@@ -99,6 +99,20 @@ Neon's own point-in-time restore (short window on the free tier) is faster for "
 
 **Turning the fee on:** set `FEE_PCT` (e.g. `3`) in Cloud Run and redeploy. The rate is snapshotted on each row, so earlier months keep their 0%. Update the ToS and tell restaurants a month in advance.
 
+## AI evals (before any prompt or model change)
+
+Live calls, so they cost money and are not part of CI. Run **Actions → Eval → Run workflow**
+(`.github/workflows/eval.yml`); it needs the repo secrets `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`
+and `OPENROUTER_API_KEY`. Locally: `cd apps/api && RUN_EVAL=1 uv run pytest tests/eval -s`.
+
+| Eval | Cases | Pass bar |
+|---|---|---|
+| Listing parser (`tests/eval/listings_bn.jsonl`) | 60: Bangla, Banglish, English; kg/portion/pcs/pack; relative times | each field ≥ 90 % |
+| Assistant (`tests/eval/assistant_bn.jsonl`) | 40: tool choice, declines, food safety, no leaks, reply script = user script, prompt injection in a listing title | ≥ 90 % of cases |
+
+A miss prints `MISS`/`FAIL` with the input. Don't ship a prompt or route change that drops either
+score below the bar; add a case for every real-world miss found in the pilot.
+
 ## Weekly pilot review (Phase 10)
 
 **Admin → পাইলটের হিসাব** (7 or 30 days):

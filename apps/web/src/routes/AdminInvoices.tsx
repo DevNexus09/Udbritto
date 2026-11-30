@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, saveFile, type Invoice } from '../api/client'
+import { api, ApiError, isAborted, saveFile, type Invoice } from '../api/client'
 import { useAuth } from '../auth'
 import { errorBox, input, outlineBtn } from '../ui'
 import { InvoiceRow } from './Invoices'
@@ -16,10 +16,13 @@ export function AdminInvoices() {
   const [rows, setRows] = useState<Invoice[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
+  const fail = (e: unknown) => isAborted(e) || setError(e instanceof ApiError ? e.code : 'unknown')
 
   const load = useCallback(() => {
-    if (/^\d{4}-\d{2}$/.test(month)) api.adminInvoices(month).then(setRows, fail)
+    // Aborted when the month changes, so an old month's rows never land late.
+    const ctl = new AbortController()
+    if (/^\d{4}-\d{2}$/.test(month)) api.adminInvoices(month, ctl.signal).then(setRows, fail)
+    return () => ctl.abort()
   }, [month])
   useEffect(load, [load])
 

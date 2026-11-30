@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, type Order } from '../api/client'
+import { api, ApiError, isAborted, type Order } from '../api/client'
 import { useAuth } from '../auth'
 import { errorBox } from '../ui'
 import { OrderRow } from './Orders'
@@ -16,9 +16,11 @@ export function AdminDisputes() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    const ctl = new AbortController()
     api
-      .adminOrders(status)
-      .then(setOrders, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+      .adminOrders(status, ctl.signal)
+      .then(setOrders, (e) => isAborted(e) || setError(e instanceof ApiError ? e.code : 'unknown'))
+    return () => ctl.abort()
   }, [status])
 
   if (!user) return <Navigate to="/login" replace />

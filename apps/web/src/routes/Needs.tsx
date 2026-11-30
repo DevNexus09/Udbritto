@@ -16,6 +16,7 @@ import {
   type Unit,
 } from '../api/client'
 import { useAuth } from '../auth'
+import { FieldErr, useFieldErrors } from '../components/FormBits'
 import { MatchCard } from '../components/MatchCard'
 import { digits, fmtTime, fromLocal, toLocal } from '../i18n'
 import { usePaged } from '../paged'
@@ -99,6 +100,7 @@ export function Needs() {
   const { items: needs, error: loadError, reload, more, hasMore } = usePaged(api.myNeeds)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const fe = useFieldErrors()
   const [editing, setEditing] = useState<string | null>(null) // need id the form is editing
 
   const [category, setCategory] = useState<Kind>(draft?.category ?? 'cooked_meal')
@@ -122,6 +124,7 @@ export function Needs() {
     e.preventDefault()
     setBusy(true)
     setError(null)
+    fe.clear()
     const body = {
       what,
       quantity: Number(quantity),
@@ -139,6 +142,7 @@ export function Needs() {
       load()
     } catch (err) {
       fail(err)
+      fe.take(err)
     } finally {
       setBusy(false)
     }
@@ -177,7 +181,7 @@ export function Needs() {
       </Link>
       <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('need.title')}</h2>
 
-      <form onSubmit={submit} className="space-y-4">
+      <form ref={fe.ref} onSubmit={submit} className="space-y-4">
         <fieldset className="flex gap-2">
           <legend className="mb-2">{t('listing.kind')}</legend>
           {KINDS.map((k) => (
@@ -198,9 +202,11 @@ export function Needs() {
             className={input}
             required
             minLength={2}
+{...fe.bind('what')}
             value={what}
             onChange={(e) => setWhat(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="what" />
         </label>
         <div className="flex gap-2">
           <label className={`${label} flex-1`}>
@@ -210,9 +216,11 @@ export function Needs() {
               type="number"
               {...qtyInput(unit)}
               required
+{...fe.bind('quantity')}
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
             />
+            <FieldErr fields={fe.fields} name="quantity" />
           </label>
           <label className={`${label} flex-1`}>
             <span>{t('listing.unit')}</span>
@@ -238,9 +246,11 @@ export function Needs() {
             inputMode="numeric"
             min="0"
             required
+{...fe.bind('max_budget_total')}
             value={budget}
             onChange={(e) => setBudget(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="max_budget_total" />
         </label>
         <label className={label}>
           <span>{t('need.windowStart')}</span>
@@ -248,9 +258,11 @@ export function Needs() {
             className={input}
             type="datetime-local"
             required
+{...fe.bind('window_start')}
             value={start}
             onChange={(e) => setStart(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="window_start" />
         </label>
         <label className={label}>
           <span>{t('need.windowEnd')}</span>
@@ -259,9 +271,11 @@ export function Needs() {
             type="datetime-local"
             required
             min={start}
+{...fe.bind('window_end')}
             value={end}
             onChange={(e) => setEnd(e.target.value)}
           />
+          <FieldErr fields={fe.fields} name="window_end" />
         </label>
         <fieldset>
           <legend className="mb-2">{t('need.modes')}</legend>

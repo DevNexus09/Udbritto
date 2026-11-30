@@ -222,6 +222,7 @@ export type ChatCard =
     }
   | {
       type: 'listing_draft'
+      parse_id?: number
       draft: AiDraft
       cap: string | null
       clamped: boolean
@@ -402,45 +403,137 @@ export type Metrics = {
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
-  constructor(code: string, status: number) {
+  // FastAPI 422s: field name -> pydantic error type (e.g. "missing", "string_too_short").
+  readonly fields: Record<string, string>
+  constructor(code: string, status: number, fields: Record<string, string> = {}) {
     super(code)
     this.code = code
     this.status = status
+    this.fields = fields
   }
 }
 
+/** An ApiError from a request the caller cancelled (unmount, tab switch, Stop): show nothing. */
+export const isAborted = (e: unknown) => e instanceof ApiError && e.code === 'aborted'
+
+// FastAPI validation detail: [{loc: ["body", "quantity"], type: "greater_than", ...}, ...]
+export function fieldErrors(detail: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!Array.isArray(detail)) return out
+  for (const d of detail as { loc?: unknown[]; type?: unknown }[]) {
+    const name = d.loc?.filter((x) => typeof x === 'string' && x !== 'body').pop()
+    if (typeof name === 'string' && !(name in out)) out[name] = String(d.type ?? 'invalid')
+  }
+  return out
+}
+
+async function errorFrom(res: Response): Promise<ApiError> {
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown }
+  if (typeof body.detail === 'string') return new ApiError(body.detail, res.status)
+  if (res.status === 422) return new ApiError('validation', 422, fieldErrors(body.detail))
+  return new ApiError('unknown', res.status)
+}
+
 const BASE = import.meta.env.VITE_API_URL ?? ''
+export const TIMEOUT_MS = 20_000
 let accessToken: string | null = null // kept in memory only; the refresh cookie is httpOnly
+
+// A non-secret hint that this browser holds a refresh cookie (which JS can't see). Without it,
+// startup skips the refresh round trip: first visits render ~1 RTT sooner on 3G.
+const SESSION_HINT = 'had_session'
+export const hadSession = () => localStorage.getItem(SESSION_HINT) === '1'
+function setToken(t: string | null): void {
+  accessToken = t
+  if (t) localStorage.setItem(SESSION_HINT, '1')
+  else localStorage.removeItem(SESSION_HINT)
+}
+
+// Called once the session is gone for good (refresh failed); AuthProvider logs the user out.
+let unauthorized: (() => void) | null = null
+export function onUnauthorized(cb: (() => void) | null): void {
+  unauthorized = cb
+}
+
+// A 401 that means "your token is stale", not "wrong password".
+const isStale = (e: ApiError) =>
+  e.status === 401 && (e.code === 'invalid_token' || e.code === 'not_authenticated')
 
 async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+  const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
 
   let res: Response
   try {
     res = await fetch(`${BASE}/api${path}`, {
       ...init,
       headers,
+      signal,
       credentials: 'include',
     })
   } catch {
-    throw new ApiError('network', 0)
+    if (init.signal?.aborted) throw new ApiError('aborted', 0)
+    throw new ApiError(timeout.aborted ? 'timeout' : 'network', 0)
   }
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { detail?: unknown }
-    const code = typeof body.detail === 'string' ? body.detail : 'unknown'
-    // Only an expired/missing access token is worth a refresh; a wrong password is not.
-    const stale = code === 'invalid_token' || code === 'not_authenticated'
-    if (res.status === 401 && stale && retry && path !== '/auth/refresh') {
-      if (await refresh()) return request<T>(path, init, false)
+    const err = await errorFrom(res)
+    if (isStale(err) && path !== '/auth/refresh') {
+      if (retry && (await refresh())) return request<T>(path, init, false)
+      unauthorized?.()
     }
-    throw new ApiError(code, res.status)
+    throw err
   }
   if (res.status === 204) return undefined as T
   // CSV exports come back as a file, everything else as JSON.
   return (res.headers.get('content-type')?.startsWith('text/csv') ? res.blob() : res.json()) as T
+}
+
+/** Read `data:` events until `done` or EOF. Tolerates CRLF, multi-line data, a last event
+ * without its blank line, and chunks split anywhere; malformed events are skipped. */
+export async function readSSE(
+  body: ReadableStream<BufferSource>,
+  onEvent: (e: ChatEvent) => void,
+): Promise<void> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader()
+  let raw = '' // a trailing "\r" waits here: the "\n" of its CRLF may be in the next chunk
+  let buf = ''
+  // Returns true on `done`.
+  const emit = (block: string): boolean => {
+    const data = block
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).replace(/^ /, ''))
+      .join('\n')
+    if (!data) return false
+    let e: ChatEvent
+    try {
+      e = JSON.parse(data) as ChatEvent
+    } catch {
+      return false
+    }
+    if (e?.type === 'done') return true
+    if (e && typeof e.type === 'string') onEvent(e)
+    return false
+  }
+  for (;;) {
+    const { value, done } = await reader.read()
+    raw += value ?? ''
+    const cut = !done && raw.endsWith('\r') ? raw.length - 1 : raw.length
+    buf += raw.slice(0, cut).replace(/\r\n?/g, '\n')
+    raw = raw.slice(cut)
+    const blocks = buf.split('\n\n')
+    buf = done ? '' : (blocks.pop() ?? '')
+    for (const b of blocks) {
+      if (emit(b)) {
+        await reader.cancel().catch(() => undefined)
+        return
+      }
+    }
+    if (done) return
+  }
 }
 
 // Hand a downloaded Blob to the browser as a file.
@@ -475,7 +568,7 @@ async function putToR2(url: string, body: Blob): Promise<void> {
 // Keep the new access token from a login-like response and hand back its user.
 async function session(out: Promise<TokenOut>): Promise<User> {
   const { access_token, user } = await out
-  accessToken = access_token
+  setToken(access_token)
   return user
 }
 
@@ -485,11 +578,11 @@ let inflight: Promise<User | null> | null = null
 export function refresh(): Promise<User | null> {
   inflight ??= post<TokenOut>('/auth/refresh')
     .then((out) => {
-      accessToken = out.access_token
+      setToken(out.access_token)
       return out.user
     })
     .catch(() => {
-      accessToken = null
+      setToken(null)
       return null
     })
     .finally(() => {
@@ -513,13 +606,13 @@ export const api = {
   verifyPhoneCode: (code: string) => post<User>('/auth/me/phone/otp/verify', { code }),
   async logout(push_endpoint?: string): Promise<void> {
     await post<void>('/auth/logout', { push_endpoint: push_endpoint ?? null }).catch(() => undefined)
-    accessToken = null
+    setToken(null)
   },
   me: () => request<User>('/auth/me'),
   exportMe: () => request<unknown>('/auth/me/export'),
   async deleteMe(): Promise<void> {
     await post<void>('/auth/me', undefined, 'DELETE')
-    accessToken = null
+    setToken(null)
   },
 
   myOrg: () => request<Me>('/orgs/me'),
@@ -534,7 +627,8 @@ export const api = {
     await post<Doc>(`/orgs/me/docs/${doc.id}/confirm`) // the API checks the stored file
   },
 
-  adminOrgs: (status: OrgStatus) => request<Org[]>(`/admin/orgs?status=${status}`),
+  adminOrgs: (status: OrgStatus, signal?: AbortSignal) =>
+    request<Org[]>(`/admin/orgs?status=${status}`, { signal }),
   adminOrg: (id: string) => request<AdminOrg>(`/admin/orgs/${id}`),
   review: (id: string, action: ReviewAction, note: string) =>
     post<Org>(`/admin/orgs/${id}/review`, { action, note: note || null }),
@@ -581,7 +675,7 @@ export const api = {
   createGroupOrder: (items: { listing_id: string; qty: number; need_id?: string }[]) =>
     post<OrderDetail[]>('/orders/group', { items }),
   myOrders: () => request<Order[]>('/orders'),
-  order: (id: string) => request<OrderDetail>(`/orders/${id}`),
+  order: (id: string, signal?: AbortSignal) => request<OrderDetail>(`/orders/${id}`, { signal }),
   acceptOrder: (id: string, qty: number) => post<OrderDetail>(`/orders/${id}/accept`, { qty }),
   declineOrder: (id: string, reason: string) =>
     post<OrderDetail>(`/orders/${id}/decline`, { reason: reason || null }),
@@ -611,15 +705,20 @@ export const api = {
     }
     return post<OrderDetail>(`/orders/${id}/receive`, { ...body, photo: key })
   },
-  messages: (id: string, after: number) =>
-    request<Message[]>(`/orders/${id}/messages?after=${after}`),
+  messages: (id: string, after: number, signal?: AbortSignal) =>
+    request<Message[]>(`/orders/${id}/messages?after=${after}`, { signal }),
   sendMessage: (id: string, body: string) => post<Message>(`/orders/${id}/messages`, { body }),
 
   // Server-sent events over a POST, so fetch + a stream reader instead of EventSource.
-  async assistantChat(text: string, onEvent: (e: ChatEvent) => void, retry = true): Promise<void> {
-    let res: Response
+  // No client timeout: the server ends every answer within 45 s; `signal` is the Stop button.
+  async assistantChat(
+    text: string,
+    onEvent: (e: ChatEvent) => void,
+    signal?: AbortSignal,
+    retry = true,
+  ): Promise<void> {
     try {
-      res = await fetch(`${BASE}/api/assistant/chat`, {
+      const res = await fetch(`${BASE}/api/assistant/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -627,36 +726,32 @@ export const api = {
         },
         body: JSON.stringify({ text }),
         credentials: 'include',
+        signal,
       })
-    } catch {
-      throw new ApiError('network', 0)
-    }
-    if (res.status === 401 && retry && (await refresh()))
-      return api.assistantChat(text, onEvent, false)
-    if (!res.ok || !res.body) {
-      const body = (await res.json().catch(() => ({}))) as { detail?: unknown }
-      throw new ApiError(typeof body.detail === 'string' ? body.detail : 'unknown', res.status)
-    }
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-    let buf = ''
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buf += value
-      const chunks = buf.split('\n\n')
-      buf = chunks.pop() ?? ''
-      for (const c of chunks)
-        if (c.startsWith('data: ')) onEvent(JSON.parse(c.slice(6)) as ChatEvent)
+      if (!res.ok || !res.body) {
+        const err = await errorFrom(res)
+        if (isStale(err)) {
+          if (retry && (await refresh())) return api.assistantChat(text, onEvent, signal, false)
+          unauthorized?.()
+        }
+        throw err
+      }
+      await readSSE(res.body, onEvent)
+    } catch (e) {
+      if (e instanceof ApiError) throw e
+      throw new ApiError(signal?.aborted ? 'aborted' : 'network', 0)
     }
   },
 
-  adminOrders: (status: OrderStatus) => request<Order[]>(`/admin/orders?status=${status}`),
+  adminOrders: (status: OrderStatus, signal?: AbortSignal) =>
+    request<Order[]>(`/admin/orders?status=${status}`, { signal }),
   resolveOrder: (id: string, note: string, billable_qty: number | null) =>
     post<OrderDetail>(`/admin/orders/${id}/resolve`, { note, billable_qty }),
 
   myInvoices: () => request<Invoice[]>('/fees/invoices'),
   myInvoiceCsv: (month: string) => request<Blob>(`/fees/invoices/${month}/csv`),
-  adminInvoices: (month: string) => request<Invoice[]>(`/admin/invoices?month=${month}`),
+  adminInvoices: (month: string, signal?: AbortSignal) =>
+    request<Invoice[]>(`/admin/invoices?month=${month}`, { signal }),
   adminInvoiceCsv: (org: string, month: string) =>
     request<Blob>(`/admin/invoices/${org}/${month}/csv`),
   markInvoicePaid: (id: number, paid_ref: string) =>
@@ -667,7 +762,8 @@ export const api = {
     post<Invoice>(`/admin/invoices/${id}/void`, { reason }),
   impact: () => request<Impact>('/impact'),
   myImpact: () => request<MyImpact>('/impact/me'),
-  metrics: (days: number) => request<Metrics>(`/admin/metrics?days=${days}`),
+  metrics: (days: number, signal?: AbortSignal) =>
+    request<Metrics>(`/admin/metrics?days=${days}`, { signal }),
 
   notifications: (lang: string, cursor?: string | null) =>
     request<Page<AppNotification>>(

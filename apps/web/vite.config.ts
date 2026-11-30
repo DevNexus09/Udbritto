@@ -8,7 +8,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new deploy waits for the user's tap (UpdatePrompt), so no form is lost to a reload.
+      registerType: 'prompt',
       manifest: {
         name: 'উদ্বৃত্ত — Udbritto',
         short_name: 'উদ্বৃত্ত',
@@ -39,6 +40,6 @@ export default defineConfig({
     }),
   ],
   server: {
-    proxy: { '/api': 'http://127.0.0.1:8000' },
+    proxy: { '/api': process.env.API_PROXY ?? 'http://127.0.0.1:8000' }, // e2e runs its own API
   },
 })

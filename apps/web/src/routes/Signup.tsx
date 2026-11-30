@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
 import { api, type SignupIn } from '../api/client'
 import { EMAIL_RE, passwordProblem, USERNAME_RE, useAuth, useSubmit } from '../auth'
-import { Field, FormError, PasswordInput } from '../components/FormBits'
+import { Field, FieldErr, FormError, PasswordInput } from '../components/FormBits'
 import { input, primaryBtn } from '../ui'
 import { LegalNote, linkCls } from './Login'
 
@@ -27,7 +27,7 @@ export function Signup() {
   const { t } = useTranslation()
   const { user, setUser } = useAuth()
   const [form, setForm] = useState(EMPTY)
-  const { busy, error, setError, run } = useSubmit()
+  const { busy, error, setError, run, fe } = useSubmit()
 
   if (user) return <Navigate to="/" replace />
 
@@ -50,24 +50,28 @@ export function Signup() {
   const text = (k: keyof SignupIn, label: string, o: Opts) => (
     <Field label={label} hint={o.hint}>
       {(field) => (
-        <input
-          {...field}
-          className={input}
-          required
-          value={form[k]}
-          onChange={(e) => set(k)(e.target.value)}
-          autoComplete={o.autoComplete}
-          type={o.type ?? 'text'}
-          maxLength={o.maxLength ?? 60}
-          autoCapitalize={raw(k) ? 'none' : undefined}
-          spellCheck={raw(k) ? false : undefined}
-        />
+        <>
+          <input
+            {...field}
+            {...fe.bind(k)}
+            className={input}
+            required
+            value={form[k]}
+            onChange={(e) => set(k)(e.target.value)}
+            autoComplete={o.autoComplete}
+            type={o.type ?? 'text'}
+            maxLength={o.maxLength ?? 60}
+            autoCapitalize={raw(k) ? 'none' : undefined}
+            spellCheck={raw(k) ? false : undefined}
+          />
+          <FieldErr fields={fe.fields} name={k} />
+        </>
       )}
     </Field>
   )
 
   return (
-    <form onSubmit={onSubmit} className="mx-auto max-w-md space-y-4" noValidate>
+    <form ref={fe.ref} onSubmit={onSubmit} className="mx-auto max-w-md space-y-4" noValidate>
       <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('signup.title')}</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         {text('first_name', t('signup.firstName'), {
@@ -94,6 +98,7 @@ export function Signup() {
         value={form.password}
         onChange={set('password')}
       />
+      <FieldErr fields={fe.fields} name="password" />
       <FormError code={error} />
       <button type="submit" disabled={busy} className={primaryBtn}>
         {t('signup.submit')}

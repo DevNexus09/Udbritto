@@ -47,4 +47,49 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build
+      # Browse on Lighthouse's stock mobile profile (RTT 150 ms, 1.6 Mbps, 4x CPU; DevTools'
+      # old "Fast 3G"), PLAN P4/P9: performance ≥ 0.9. Logged out, so it measures the login
+      # redirect; today ~0.97.
+      - name: Lighthouse on Browse
+        run: npx --yes @lhci/cli@0.15 autorun
+
+  e2e:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: udbritto_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/udbritto_e2e
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen
+        working-directory: apps/api
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Pilot flow smoke (signup → … → received)
+        run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/e2e/.api.log

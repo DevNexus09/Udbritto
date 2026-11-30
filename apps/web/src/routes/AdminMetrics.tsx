@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, type Metrics } from '../api/client'
+import { api, ApiError, isAborted, type Metrics } from '../api/client'
 import { useAuth } from '../auth'
 import { Stat } from '../components/Stat'
 import { digits, num, pct } from '../i18n'
@@ -18,7 +18,11 @@ export function AdminMetrics() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.metrics(days).then(setM, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+    const ctl = new AbortController()
+    api
+      .metrics(days, ctl.signal)
+      .then(setM, (e) => isAborted(e) || setError(e instanceof ApiError ? e.code : 'unknown'))
+    return () => ctl.abort()
   }, [days])
 
   if (!user) return <Navigate to="/login" replace />

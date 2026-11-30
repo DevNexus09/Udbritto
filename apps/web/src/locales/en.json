@@ -6,7 +6,8 @@
     "loginLabel": "Username or email",
     "submit": "Log in",
     "forgot": "Forgot password?",
-    "noAccount": "New to Udbritto?"
+    "noAccount": "New to Udbritto?",
+    "expired": "Your session has ended. Please log in again."
   },
   "home": {
     "loggedIn": "You are logged in",
@@ -90,7 +91,20 @@
     "need_not_open": "This need is no longer open",
     "need_not_reopenable": "Only a closed need whose time window is still ahead can be reopened",
     "quantity_below_covered": "Orders already cover more than this quantity",
-    "too_late": "That time limit has passed"
+    "too_late": "That time limit has passed",
+    "not_authenticated": "Please log in again",
+    "invalid_token": "Your session has ended, please log in again",
+    "no_org": "Add your organisation first",
+    "timeout": "The server is not responding, please try again",
+    "validation": "Please fix the marked fields",
+    "field": {
+      "invalid": "This value is not valid",
+      "missing": "Please fill this in",
+      "too_short": "Too short",
+      "too_long": "Too long",
+      "too_small": "Too small",
+      "too_large": "Too large"
+    }
   },
   "nav": {
     "back": "← Back",
@@ -366,7 +380,12 @@
     "actor_donor": "Donor",
     "actor_recipient": "Recipient",
     "actor_admin": "Admin",
-    "actor_system": "Automatic"
+    "actor_system": "Automatic",
+    "declineReason": "Reason for declining (optional)",
+    "confirmDecline": "Decline this request?",
+    "confirmReady": "Is the food ready for pickup?",
+    "confirmPickedUp": "Has the food been picked up?",
+    "confirmCancel": "Cancel this order? This cannot be undone."
   },
   "match": {
     "show": "Show matching offers",
@@ -400,7 +419,9 @@
     "draftNeed": "Draft need",
     "draftListing": "Draft offer",
     "noResults": "Nothing found",
-    "failed": "The assistant can't answer right now. Try again shortly, or use the menus."
+    "failed": "The assistant can't answer right now. Try again shortly, or use the menus.",
+    "stop": "Stop",
+    "stopped": "Reply stopped"
   },
   "notif": {
     "title": "Notifications",
@@ -569,5 +590,18 @@
       "order_cancelled": "Order cancelled",
       "need_fulfilled": "Need fully covered"
     }
+  },
+  "crash": {
+    "title": "Something went wrong. Please reload the page.",
+    "reload": "Reload"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "home": "Back to home"
+  },
+  "update": {
+    "ready": "New version — reload",
+    "reload": "Reload",
+    "later": "Later"
   }
 }
