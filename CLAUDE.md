@@ -57,6 +57,7 @@ cd apps/web && npm install && npm run dev            # web on :5173, proxies /ap
 
 `.claude/launch.json` defines `api` and `web` preview servers for the same two commands.
 In dev, OTP codes are printed to the API log (console SMS backend, `app/services/sms.py:8`).
+Demo accounts and data for presentations: `uv run python -m app.demo_seed` (see `docs/DEMO.md`).
 
 API checks (mirror CI, `.github/workflows/ci.yml:28-34`; run from `apps/api`):
 
