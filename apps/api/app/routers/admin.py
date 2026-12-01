@@ -19,6 +19,7 @@ from app.models import (
     Order,
     Org,
     Rating,
+    ReliefZone,
     SafetyRule,
     TransportRate,
     User,
@@ -45,6 +46,7 @@ from app.schemas.orgs import (
     OrgStatus,
     ReviewIn,
 )
+from app.schemas.relief import ReliefZoneIn, ReliefZoneOut
 from app.services.auth import AuthError, revoke_user_families, send_password_reset
 from app.services.fees import record_fee
 from app.services.needs import sync_need
@@ -701,3 +703,39 @@ async def metrics(
             key=lambda x: -x.no_shows,
         ),
     )
+
+
+@router.post("/relief-zones", status_code=201)
+async def create_relief_zone(
+    body: ReliefZoneIn,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> ReliefZoneOut:
+    zone = ReliefZone(created_by=admin.id, **body.model_dump())
+    db.add(zone)
+    await db.flush()
+    db.add(_audit(admin, "relief.create", zone.id, title=body.title_en, km=body.radius_km))
+    await db.commit()
+    await db.refresh(zone)
+    return ReliefZoneOut.model_validate(zone)
+
+
+@router.get("/relief-zones")
+async def list_relief_zones(db: AsyncSession = Depends(get_session)) -> list[ReliefZoneOut]:
+    q = select(ReliefZone).order_by(ReliefZone.created_at.desc()).limit(100)
+    return [ReliefZoneOut.model_validate(z) for z in (await db.scalars(q)).all()]
+
+
+@router.post("/relief-zones/{zone_id}/end")
+async def end_relief_zone(
+    zone_id: uuid.UUID,
+    admin: User = Depends(admin_user),
+    db: AsyncSession = Depends(get_session),
+) -> ReliefZoneOut:
+    zone = await db.get(ReliefZone, zone_id)
+    if zone is None:
+        raise HTTPException(404, "not_found")
+    zone.active = False
+    db.add(_audit(admin, "relief.end", zone.id))
+    await db.commit()
+    return ReliefZoneOut.model_validate(zone)

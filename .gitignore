@@ -12,3 +12,4 @@ dev-dist/
 test-results/
 playwright-report/
 .lighthouseci/
+.dev-storage/

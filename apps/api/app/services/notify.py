@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, get_args
 
@@ -22,6 +23,7 @@ from app.services.effects import after_commit
 from app.services.email import send_email
 from app.services.matching import match
 from app.services.needs import to_offer, to_spec
+from app.services.relief import active_zones, covering, scale
 from app.services.transport import load_rates, near
 
 log = logging.getLogger(__name__)
@@ -48,6 +50,10 @@ NotificationType = Literal[
     "need_fulfilled",
     "verification",
     "invoice_ready",
+    "listing_reminder",
+    "event_announced",
+    "event_cancelled",
+    "event_posted",
 ]
 TYPES: tuple[str, ...] = get_args(NotificationType)
 Lang = Literal["bn", "en"]
@@ -55,7 +61,8 @@ Lang = Literal["bn", "en"]
 # type -> lang -> (title, body). Bodies are format templates over the payload; params per type:
 # order_*/transport_*: org (the acting org, empty for system changes), title, order_id
 # deadline_soon: title, order_id · need_match: org, title, kind · need_fulfilled: what
-# verification: status · invoice_ready: month, fee
+# verification: status · invoice_ready: month, fee · listing_reminder: title, template_id
+# event_announced: org, title, when (Dhaka, formatted) · event_cancelled/event_posted: org, title
 TEXT: dict[str, dict[str, tuple[str, str]]] = {
     "order_requested": {
         "bn": ("নতুন অনুরোধ", '{org} আপনার "{title}" চেয়েছে'),
@@ -141,6 +148,22 @@ TEXT: dict[str, dict[str, tuple[str, str]]] = {
         "bn": ("মাসিক ইনভয়েস", "{month} মাসের ফি ৳{fee}। ইনভয়েস পাতায় দেখুন"),
         "en": ("Monthly invoice", "Your fee for {month} is ৳{fee}. See the Invoices page"),
     },
+    "listing_reminder": {
+        "bn": ("নিয়মিত অফার দেওয়ার সময়", '"{title}" আজ পোস্ট করবেন?'),
+        "en": ("Time for your regular offer", 'Post "{title}" today?'),
+    },
+    "event_announced": {
+        "bn": ("আসন্ন বড় অফার", '{org}: "{title}", {when}'),
+        "en": ("Upcoming large offer", '{org}: "{title}", {when}'),
+    },
+    "event_cancelled": {
+        "bn": ("অনুষ্ঠানের অফার বাতিল", '"{title}"'),
+        "en": ("Event offer cancelled", '"{title}"'),
+    },
+    "event_posted": {
+        "bn": ("অনুষ্ঠানের খাবার এখন পাওয়া যাচ্ছে", '{org}: "{title}"'),
+        "en": ("Event food is ready", '{org}: "{title}"'),
+    },
 }
 GENERIC = {"bn": ("উদ্বৃত্ত", ""), "en": ("Udbritto", "")}
 VERIFY: dict[str, dict[str, str]] = {
@@ -186,6 +209,10 @@ def render(type_: str, payload: dict[str, Any], lang: str) -> tuple[str, str, st
         url = "/needs"
     elif type_ == "invoice_ready":
         url = "/invoices"
+    elif type_.startswith("event_"):
+        url = "/browse"
+    elif "template_id" in payload:
+        url = f"/listings/new?template={payload['template_id']}"
     else:
         url = "/"
     return title, body, url
@@ -363,7 +390,9 @@ async def alert_needs(db: AsyncSession, listing: Listing, donor: Org) -> None:
     """New listing -> open needs nearby that it fills, alone or with one other listing as a
     split pickup (PLAN M5). Throttled per need."""
     now = datetime.now(UTC)
-    radius = get_settings().match_radius_km
+    zones = await active_zones(db, now)
+    # Needs inside a relief zone reach twice as far, so fetch candidates that wide when any is on.
+    radius = scale(get_settings().match_radius_km, bool(zones))
     fresh = or_(Need.alerted_at.is_(None), Need.alerted_at < now - ALERT_EVERY)
     q = (
         select(Need, Org)
@@ -406,7 +435,12 @@ async def alert_needs(db: AsyncSession, listing: Listing, donor: Org) -> None:
     owner = {}
     for need, o in rows:
         others = [p for p, org_id in partners if org_id != need.org_id]
-        for m in match(to_spec(need, o), [offer, *others], rates, now):
+        spec = to_spec(need, o)
+        if zones:
+            spec = replace(
+                spec, radius_km=scale(spec.radius_km, bool(covering(zones, o.lat, o.lng)))
+            )
+        for m in match(spec, [offer, *others], rates, now):
             if m.kind != "partial" and any(p.listing_id == listing.id for p in m.parts):
                 hits[m.kind].add(need.id)
                 owner[need.id] = need.org_id

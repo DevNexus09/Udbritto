@@ -35,6 +35,7 @@ class ListingIn(BaseModel):
     hygiene_ok: Literal[True]  # the donor declaration checkbox; the form can't submit without it
     ai_parse_id: int | None = None  # set when published from an AI draft (create only)
     need_id: uuid.UUID | None = None  # "offer for this need": alerts that need's org (create only)
+    event_id: uuid.UUID | None = None  # posts this org's announced event (create only)
 
     @model_validator(mode="after")
     def _qty(self) -> Self:
@@ -68,7 +69,13 @@ class ListingOut(BaseModel):
     pickup_from: datetime
     deadline: datetime
     state: ListingState
+    feeds: int | None  # people fed by what's left; None when unit can't say
     created_at: datetime
+
+
+class MineOut(ListingOut):
+    open_requests: int  # orders waiting for the restaurant's answer; 0 unless active
+    nearby_needs: int  # open needs nearby for this kind and unit; 0 unless active
 
 
 class BrowseOut(ListingOut):

@@ -5,6 +5,7 @@ import { api, ApiError, type Me } from '../api/client'
 import { useAuth } from '../auth'
 import { DocUpload } from '../components/DocUpload'
 import { Icon } from '../components/Icon'
+import { UpcomingEvents } from '../components/UpcomingEvents'
 import { navItems } from '../layout'
 import { card, errorBox, primaryBtn } from '../ui'
 
@@ -86,6 +87,8 @@ export function Home() {
           )}
         </section>
       )}
+
+      {org?.verification_status === 'approved' && org.type !== 'restaurant' && <UpcomingEvents />}
 
       {me && (
         <section>

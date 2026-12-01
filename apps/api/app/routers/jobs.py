@@ -17,11 +17,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import get_session
 from app.idempotency import KEEP_HOURS
-from app.models import AssistantMessage, IdempotencyKey, JobRun, Listing, Notification, Order, Org
+from app.models import (
+    AssistantMessage,
+    IdempotencyKey,
+    JobRun,
+    Listing,
+    ListingTemplate,
+    Notification,
+    Order,
+    Org,
+)
 from app.services.fees import issue_invoices, record_fee
-from app.services.needs import sync_need
+from app.services.needs import roll_needs, sync_need
 from app.services.notify import deliver, enqueue, send_queued
 from app.services.orders import release, transition
+from app.services.safety_rules import DHAKA
 from app.services.storage import delete_objects, list_objects
 from app.services.trust import recompute
 
@@ -49,6 +59,7 @@ INTERVALS = {
     "notify-drain": timedelta(minutes=1),
     "monthly-invoices": timedelta(days=31),
     "trust-scores": timedelta(days=1),
+    "listing-reminders": timedelta(minutes=15),
 }
 
 # Accepted orders still waiting for pickup.
@@ -172,6 +183,37 @@ async def _purge(db: AsyncSession, model: Any, where: Any) -> None:
             return
 
 
+@router.post("/listing-reminders")
+async def listing_reminders(db: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    return await _run(db, "listing-reminders", lambda: _listing_reminders(db, datetime.now(UTC)))
+
+
+async def _listing_reminders(db: AsyncSession, now: datetime) -> dict[str, Any]:
+    """Every 15 min: remind restaurants of regular offers due today. Weekday and time are
+    Dhaka-local, and last_reminded_on (a Dhaka date) makes it fire once per day."""
+    local = now.astimezone(DHAKA)
+    today = local.date()
+    due = (
+        await db.scalars(
+            select(ListingTemplate)
+            .where(
+                ListingTemplate.active.is_(True),
+                ListingTemplate.weekdays.op("&")(1 << today.weekday()) != 0,
+                ListingTemplate.remind_at <= local.time(),
+                ListingTemplate.last_reminded_on.is_distinct_from(today),
+            )
+            .with_for_update(skip_locked=True)  # overlapping runs skip rows already taken
+        )
+    ).all()
+    for t in due:
+        t.last_reminded_on = today
+        payload = {"title": t.title_bn, "template_id": str(t.id)}
+        await enqueue(db, [t.org_id], "listing_reminder", payload)
+    await db.commit()
+    await send_queued(db)
+    return {"reminded": len(due)}
+
+
 @router.post("/order-lifecycle")
 async def order_lifecycle(db: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     return await _run(db, "order-lifecycle", lambda: _order_lifecycle(db, datetime.now(UTC)))
@@ -181,7 +223,8 @@ async def _order_lifecycle(db: AsyncSession, now: datetime) -> dict[str, Any]:
     """Every 10 min (PLAN R4), so no order stays open past deadline + 25 h:
     requested past the deadline → expired (portions released);
     accepted… past deadline + 60 min → no_show (blamed on the recipient; the donor can override);
-    picked_up 24 h without a receipt → completed as received in full, and billed."""
+    picked_up 24 h without a receipt → completed as received in full, and billed;
+    daily needs past their window → the same window the next day."""
     rules = {
         "expired": (Order.status == "requested", Listing.deadline <= now),
         "no_show": (Order.status.in_(WAITING), Listing.deadline <= now - NO_SHOW_AFTER),
@@ -222,6 +265,8 @@ async def _order_lifecycle(db: AsyncSession, now: datetime) -> dict[str, Any]:
         await db.commit()
         await send_queued(db)
         out[to] = len(rows)
+    out["rolled"] = await roll_needs(db, now)  # daily needs whose window passed
+    await db.commit()
     return out
 
 

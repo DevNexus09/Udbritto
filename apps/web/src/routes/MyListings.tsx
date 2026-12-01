@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate } from 'react-router'
-import { api, ApiError, type Listing } from '../api/client'
+import { api, ApiError, type ListingTemplate, type MyListing } from '../api/client'
 import { useAuth } from '../auth'
 import { ListingCard } from '../components/ListingCard'
+import { MyEvents } from '../components/MyEvents'
+import { RegularOffers, RepeatForm } from '../components/RegularOffers'
+import { digits } from '../i18n'
 import { errorBox, primaryBtn } from '../ui'
 
 const GROUPS = ['active', 'fully_claimed', 'expired', 'withdrawn'] as const
@@ -11,11 +14,15 @@ const GROUPS = ['active', 'fully_claimed', 'expired', 'withdrawn'] as const
 export function MyListings() {
   const { t } = useTranslation()
   const { user } = useAuth()
-  const [listings, setListings] = useState<Listing[] | null>(null)
+  const [listings, setListings] = useState<MyListing[] | null>(null)
+  const [templates, setTemplates] = useState<ListingTemplate[]>([])
+  const [repeatFor, setRepeatFor] = useState<string | null>(null) // listing id with the form open
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    api.myListings().then(setListings, (e) => setError(e instanceof ApiError ? e.code : 'unknown'))
+    const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
+    api.myListings().then(setListings, fail)
+    api.templates().then(setTemplates, fail)
   }, [])
   useEffect(() => {
     if (user) load()
@@ -48,6 +55,12 @@ export function MyListings() {
       <Link to="/listings/new" className={`${primaryBtn} block text-center`}>
         {t('listing.newTitle')}
       </Link>
+      <Link
+        to="/events/new"
+        className="block text-center font-medium text-green-800 underline hover:text-green-900"
+      >
+        {t('event.newTitle')}
+      </Link>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}
@@ -55,6 +68,8 @@ export function MyListings() {
       )}
       {!listings && !error && <p className="text-gray-500">{t('loading')}</p>}
       {listings?.length === 0 && <p className="text-gray-600">{t('listing.noneMine')}</p>}
+      <MyEvents />
+      <RegularOffers templates={templates} reload={load} />
       {GROUPS.map((g) => {
         const ls = listings?.filter((l) => l.state === g) ?? []
         if (ls.length === 0) return null
@@ -66,6 +81,14 @@ export function MyListings() {
             <div className="grid items-start gap-3 lg:grid-cols-2">
               {ls.map((l) => (
                 <ListingCard key={l.id} listing={l}>
+                  {g === 'active' && (
+                    <p className="text-sm text-gray-700">
+                      {t('listing.interest', {
+                        r: digits(String(l.open_requests)),
+                        n: digits(String(l.nearby_needs)),
+                      })}
+                    </p>
+                  )}
                   {g === 'active' && (
                     <div className="flex gap-2">
                       <Link
@@ -82,6 +105,31 @@ export function MyListings() {
                         {t('listing.withdraw')}
                       </button>
                     </div>
+                  )}
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium">
+                    <Link
+                      to={`/listings/new?copy=${l.id}`}
+                      className="text-green-800 underline hover:text-green-900"
+                    >
+                      {t('listing.postAgain')}
+                    </Link>
+                    <button
+                      type="button"
+                      aria-expanded={repeatFor === l.id}
+                      onClick={() => setRepeatFor(repeatFor === l.id ? null : l.id)}
+                      className="text-green-800 underline hover:text-green-900"
+                    >
+                      {t('regular.repeat')}
+                    </button>
+                  </div>
+                  {repeatFor === l.id && (
+                    <RepeatForm
+                      listingId={l.id}
+                      onDone={(saved) => {
+                        setRepeatFor(null)
+                        if (saved) load()
+                      }}
+                    />
                   )}
                 </ListingCard>
               ))}

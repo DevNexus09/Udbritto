@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, ApiError, type AiDraft } from '../api/client'
+import { speechCtor, startDictation } from '../speech'
 import { errorBox, input } from '../ui'
+import { Icon } from './Icon'
 
 // parse_id is absent for drafts handed over by the assistant (they aren't parser calls).
 export type Parsed = { parse_id?: number; draft: AiDraft; cap: string | null; clamped: boolean }
@@ -12,6 +14,25 @@ export function AiPaste({ onParsed }: { onParsed: (p: Parsed) => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [voiceError, setVoiceError] = useState<'denied' | 'failed' | null>(null)
+  const stopRef = useRef<(() => void) | null>(null)
+  const [listening, setListening] = useState(false)
+  const id = useId()
+  useEffect(() => () => stopRef.current?.(), []) // stop the mic when leaving the page
+
+  function toggleMic() {
+    if (stopRef.current) return stopRef.current() // onEnd resets the state
+    setVoiceError(null)
+    setListening(true)
+    stopRef.current = startDictation(
+      (said) => setText((prev) => (prev.trim() ? `${prev.trimEnd()} ${said}` : said).slice(0, 2000)),
+      setVoiceError,
+      () => {
+        stopRef.current = null
+        setListening(false)
+      },
+    )
+  }
 
   async function parse() {
     setBusy(true)
@@ -27,9 +48,27 @@ export function AiPaste({ onParsed }: { onParsed: (p: Parsed) => void }) {
 
   return (
     <div className="space-y-3 rounded-xl bg-green-50 p-4">
-      <label className="block space-y-2">
-        <span className="font-semibold">{t('ai.title')}</span>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={id} className="font-semibold">
+            {t('ai.title')}
+          </label>
+          {speechCtor() && (
+            <button
+              type="button"
+              onClick={toggleMic}
+              aria-pressed={listening}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-sm font-medium ${
+                listening ? 'border-red-600 bg-red-50 text-red-800' : 'border-green-700 bg-white text-green-800'
+              }`}
+            >
+              <Icon name="mic" className="size-4" />
+              {t(listening ? 'voice.stop' : 'voice.start')}
+            </button>
+          )}
+        </div>
         <textarea
+          id={id}
           className={`${input} bg-white`}
           rows={3}
           maxLength={2000}
@@ -37,7 +76,12 @@ export function AiPaste({ onParsed }: { onParsed: (p: Parsed) => void }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-      </label>
+      </div>
+      {voiceError && (
+        <p role="alert" className={errorBox}>
+          {t(`voice.${voiceError}`)}
+        </p>
+      )}
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}

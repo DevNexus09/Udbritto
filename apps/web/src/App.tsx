@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './auth'
 import type { Turn } from './components/AssistantChat'
 import { ErrorBoundary, NotFound } from './components/ErrorBoundary'
 import { OfflineBanner } from './components/OfflineBanner'
+import { ReliefBanner } from './components/ReliefBanner'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { VerifyEmailBanner } from './components/VerifyEmailBanner'
 import { AppLayout } from './layout'
@@ -25,6 +26,7 @@ const Browse = page(loadBrowse, 'Browse')
 if (location.pathname === '/browse') void loadBrowse()
 const ListingEditor = page(() => import('./routes/ListingEditor'), 'ListingEditor')
 const MyListings = page(() => import('./routes/MyListings'), 'MyListings')
+const EventEditor = page(() => import('./routes/EventEditor'), 'EventEditor')
 const Needs = page(() => import('./routes/Needs'), 'Needs')
 const NeedsNear = page(() => import('./routes/NeedsNear'), 'NeedsNear')
 const OrderDetail = page(() => import('./routes/OrderDetail'), 'OrderDetail')
@@ -36,6 +38,7 @@ const AdminInvoices = page(() => import('./routes/AdminInvoices'), 'AdminInvoice
 const AdminMetrics = page(() => import('./routes/AdminMetrics'), 'AdminMetrics')
 const AdminUsers = page(() => import('./routes/AdminUsers'), 'AdminUsers')
 const AdminAudit = page(() => import('./routes/AdminAudit'), 'AdminAudit')
+const AdminRelief = page(() => import('./routes/AdminRelief'), 'AdminRelief')
 const Impact = page(() => import('./routes/Impact'), 'Impact')
 const Account = page(() => import('./routes/Account'), 'Account')
 const Signup = page(() => import('./routes/Signup'), 'Signup')
@@ -88,6 +91,7 @@ function Shell() {
   return (
     <AppLayout>
       <OfflineBanner />
+      {ready && <ReliefBanner />}
       {ready && <VerifyEmailBanner />}
       {ready ? (
         // Keyed by path: a crashed page recovers when the user navigates away.
@@ -107,6 +111,7 @@ function Shell() {
               <Route path="/listings/mine" element={<MyListings />} />
               <Route path="/listings/new" element={<ListingEditor />} />
               <Route path="/listings/:id/edit" element={<ListingEditor />} />
+              <Route path="/events/new" element={<EventEditor />} />
               <Route path="/needs" element={<Needs />} />
               <Route path="/needs/near" element={<NeedsNear />} />
               <Route path="/orders" element={<Orders />} />
@@ -122,6 +127,7 @@ function Shell() {
               <Route path="/admin/metrics" element={<AdminMetrics />} />
               <Route path="/admin/users" element={<AdminUsers />} />
               <Route path="/admin/audit" element={<AdminAudit />} />
+              <Route path="/admin/relief" element={<AdminRelief />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

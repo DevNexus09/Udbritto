@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +13,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    Time,
     UniqueConstraint,
     false,
     func,
@@ -233,6 +234,98 @@ class Listing(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ListingTemplate(Base):
+    """A regular offer: copied from one of the org's listings, it reminds the restaurant to post
+    it again on the chosen weekdays. It never posts by itself."""
+
+    __tablename__ = "listing_templates"
+    __table_args__ = (
+        CheckConstraint("kind IN ('cooked_meal', 'ingredient')", name="kind"),
+        CheckConstraint(f"storage IN {STORAGES}", name="storage"),
+        CheckConstraint("price_per_unit >= 0", name="price_per_unit"),
+        CheckConstraint("weekdays BETWEEN 1 AND 127", name="weekdays"),
+        Index("ix_listing_templates_due", "remind_at", postgresql_where="active"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    title_bn: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    unit: Mapped[str] = mapped_column(String(8))
+    price_per_unit: Mapped[int] = mapped_column(default=0)  # whole taka; 0 = donation
+    storage: Mapped[str] = mapped_column(String(16))
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(String(12)), default=list)
+    weekdays: Mapped[int] = mapped_column(SmallInteger)  # bitmask, Mon=1 … Sun=64
+    remind_at: Mapped[time] = mapped_column(Time)  # Dhaka-local
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    last_reminded_on: Mapped[date | None]  # Dhaka-local date, so it fires once a day
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReliefZone(Base):
+    """A disaster area drawn by an admin: inside it, browse and need alerts reach twice as far
+    and dry goods sort first (app/services/relief.py)."""
+
+    __tablename__ = "relief_zones"
+    __table_args__ = (CheckConstraint("radius_km BETWEEN 1 AND 200", name="radius_km"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    title_bn: Mapped[str] = mapped_column(String(200))
+    title_en: Mapped[str] = mapped_column(String(200))
+    message_bn: Mapped[str] = mapped_column(String(500))
+    message_en: Mapped[str] = mapped_column(String(500))
+    lat: Mapped[float]
+    lng: Mapped[float]
+    radius_km: Mapped[float]  # straight-line km
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+EVENT_OCCASIONS = ("wedding", "iftar", "feast", "other")
+EVENT_STATUSES = ("announced", "posted", "cancelled")
+
+
+class EventAnnouncement(Base):
+    """A restaurant tells nearby recipients about a large offer ahead of time. Posting it links
+    exactly one listing (the normal listing flow and safety rules); it can't be posted twice."""
+
+    __tablename__ = "event_announcements"
+    __table_args__ = (
+        CheckConstraint(f"occasion IN {EVENT_OCCASIONS}", name="occasion"),
+        CheckConstraint(f"status IN {EVENT_STATUSES}", name="status"),
+        CheckConstraint("approx_portions BETWEEN 1 AND 5000", name="approx_portions"),
+        Index(
+            "ix_event_announcements_upcoming",
+            "expected_at",
+            postgresql_where="status = 'announced'",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    occasion: Mapped[str] = mapped_column(String(10))
+    title_bn: Mapped[str] = mapped_column(String(200))
+    expected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    approx_portions: Mapped[int]
+    notes: Mapped[str | None] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(10), default="announced")
+    listing_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("listings.id"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EventInterest(Base):
+    __tablename__ = "event_interest"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("event_announcements.id", ondelete="CASCADE"), primary_key=True
+    )
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 TRANSPORT_MODES = ("rickshaw", "cng", "bike", "van")
 
 
@@ -273,6 +366,8 @@ class Need(Base):
     window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     transport_modes: Mapped[list[str]] = mapped_column(ARRAY(String(10)), default=list)
     status: Mapped[str] = mapped_column(String(10), default="open")
+    # Daily: once the window passes, it moves to the same hours the next day (services/needs.py).
+    repeat_daily: Mapped[bool] = mapped_column(default=False, server_default=false())
     # Last need_match alert; new-listing alerts are throttled to one per 30 min per need.
     alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

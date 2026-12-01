@@ -23,6 +23,7 @@ class NeedIn(BaseModel):
     window_start: AwareDatetime
     window_end: AwareDatetime
     transport_modes: list[Mode] = Field(min_length=1, max_length=4)
+    repeat_daily: bool = False  # window (at most 24 h) moves forward a day once it passes
 
     @model_validator(mode="after")
     def _qty(self) -> Self:
@@ -39,6 +40,7 @@ class NeedPatch(BaseModel):
     window_start: AwareDatetime
     window_end: AwareDatetime
     transport_modes: list[Mode] = Field(min_length=1, max_length=4)
+    repeat_daily: bool = False
 
 
 class NeedOut(BaseModel):
@@ -54,6 +56,7 @@ class NeedOut(BaseModel):
     window_start: datetime
     window_end: datetime
     transport_modes: list[Mode]
+    repeat_daily: bool
     state: NeedState
     qty_covered: float  # accepted quantity of this need's live orders
     created_at: datetime

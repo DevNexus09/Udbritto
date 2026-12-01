@@ -35,6 +35,11 @@ export function NeedCard({ need: n, children }: { need: Need; children?: ReactNo
       </p>
       <p className="text-sm text-gray-600">
         {fmtTime(n.window_start)} – {fmtTime(n.window_end)}
+        {n.repeat_daily && (
+          <span className="ml-2 inline-block rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-900">
+            ↻ {t('need.daily')}
+          </span>
+        )}
       </p>
       <p className="text-sm text-gray-600">
         {n.transport_modes.map((m) => t(`mode.${m}`)).join(', ')}
@@ -86,6 +91,7 @@ function NeedMatches({ need }: { need: Need }) {
             match={m}
             unit={need.unit}
             needId={need.id}
+            of={need.quantity}
           />
         ))}
     </div>
@@ -111,6 +117,7 @@ export function Needs() {
   const [start, setStart] = useState(() => toLocal(new Date().toISOString()))
   const [end, setEnd] = useState(draft ? toLocal(draft.window_end) : '')
   const [modes, setModes] = useState<Mode[]>(['rickshaw'])
+  const [repeat, setRepeat] = useState(false)
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.code : 'unknown')
   const load = useCallback(() => void reload(), [reload])
@@ -132,6 +139,7 @@ export function Needs() {
       window_start: fromLocal(start)!,
       window_end: fromLocal(end)!,
       transport_modes: modes,
+      repeat_daily: repeat,
     }
     try {
       if (editing) await api.editNeed(editing, body)
@@ -167,6 +175,7 @@ export function Needs() {
     setStart(toLocal(n.window_start))
     setEnd(toLocal(n.window_end))
     setModes(n.transport_modes)
+    setRepeat(n.repeat_daily)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -276,6 +285,18 @@ export function Needs() {
             onChange={(e) => setEnd(e.target.value)}
           />
           <FieldErr fields={fe.fields} name="window_end" />
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={repeat}
+            onChange={(e) => setRepeat(e.target.checked)}
+          />
+          <span>
+            {t('need.repeat')}
+            <span className="block text-sm text-gray-600">{t('need.repeatHint')}</span>
+          </span>
         </label>
         <fieldset>
           <legend className="mb-2">{t('need.modes')}</legend>

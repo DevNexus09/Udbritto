@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
@@ -6,6 +7,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Listing
+from app.routers.listings import feeds
 from app.services.safety_rules import DEFAULT_HOURS, DHAKA, SafetyError, deadline_cap
 from tests.test_orgs import ADMIN, NGO, RESTAURANT, login, review, signup
 
@@ -74,6 +76,52 @@ async def orgs(client: AsyncClient) -> dict[str, dict[str, str]]:
     for h, body in ((rest, RESTAURANT), (ngo, NGO), (rest2, RESTAURANT)):
         assert await review(client, admin, await signup(client, h, body), "approve") == 200
     return {"admin": admin, "rest": rest, "ngo": ngo, "rest2": rest2}
+
+
+def test_feeds() -> None:
+    assert feeds(Listing(kind="cooked_meal", unit="portion", qty_remaining=Decimal(40)), 0.4) == 40
+    assert feeds(Listing(kind="cooked_meal", unit="kg", qty_remaining=Decimal("12.5")), 0.4) == 31
+    assert feeds(Listing(kind="ingredient", unit="kg", qty_remaining=Decimal(10)), 0.4) is None
+    assert feeds(Listing(kind="cooked_meal", unit="pack", qty_remaining=Decimal(5)), 0.4) is None
+
+
+async def test_feeds_in_api(client: AsyncClient, orgs: dict[str, dict[str, str]]) -> None:
+    assert (
+        await client.post("/api/listings", json=meal(), headers=orgs["rest"])
+    ).status_code == 201
+    mine = (await client.get("/api/listings/mine", headers=orgs["rest"])).json()
+    assert mine[0]["feeds"] == 40
+
+
+async def test_mine_interest_counts(client: AsyncClient, orgs: dict[str, dict[str, str]]) -> None:
+    rest, ngo = orgs["rest"], orgs["ngo"]
+    lid = (await client.post("/api/listings", json=meal(), headers=rest)).json()["id"]
+    now = datetime.now(UTC)
+    need = {
+        "category": "cooked_meal",
+        "what": "৫০ জনের রাতের খাবার",
+        "quantity": 50,
+        "unit": "portion",
+        "max_budget_total": 2000,
+        "window_start": now.isoformat(),
+        "window_end": (now + timedelta(hours=4)).isoformat(),
+        "transport_modes": ["rickshaw"],
+    }
+    assert (await client.post("/api/needs", json=need, headers=ngo)).status_code == 201
+    # Same place, other unit: not counted.
+    other = {**need, "unit": "kg", "quantity": 10}
+    assert (await client.post("/api/needs", json=other, headers=ngo)).status_code == 201
+    r = await client.post("/api/orders", json={"listing_id": lid, "qty": 5}, headers=ngo)
+    assert r.status_code == 201, r.text
+    oid = r.json()["id"]
+
+    mine = (await client.get("/api/listings/mine", headers=rest)).json()
+    assert (mine[0]["open_requests"], mine[0]["nearby_needs"]) == (1, 1)
+
+    r = await client.post(f"/api/orders/{oid}/decline", json={}, headers=rest)
+    assert r.json()["status"] == "declined"
+    mine = (await client.get("/api/listings/mine", headers=rest)).json()
+    assert (mine[0]["open_requests"], mine[0]["nearby_needs"]) == (0, 1)
 
 
 async def test_cap_enforced_by_api(client: AsyncClient, orgs: dict[str, dict[str, str]]) -> None:

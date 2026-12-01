@@ -1,10 +1,12 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AuditLog, Need, Notification
+from app.models import AuditLog, Need, Notification, Order
+from app.services.needs import covered, roll_needs
 from tests.test_listing_rules import order
 from tests.test_listings import meal
 from tests.test_needs import need
@@ -139,3 +141,88 @@ async def test_paging_offers_and_match_exclusions(
     await order(client, ngo, big, 1)
     matches = (await client.get(f"/api/needs/{nids[0]}/matches", headers=ngo)).json()
     assert big not in {p["listing_id"] for m in matches for p in m["parts"]}
+
+
+async def test_repeat_window_limit(client: AsyncClient, orgs: dict[str, H]) -> None:  # noqa: F811
+    ngo = orgs["ngo"]
+    now = datetime.now(UTC)
+    long = {"repeat_daily": True, "window_end": (now + timedelta(hours=25)).isoformat()}
+    r = await client.post("/api/needs", json=need(**long), headers=ngo)
+    assert (r.status_code, r.json()["detail"]) == (422, "window_too_long")
+    nid = await post_need(client, ngo, repeat_daily=True)
+    assert (await my_need(client, ngo, nid))["repeat_daily"] is True
+    body = {k: v for k, v in need(**long).items() if k not in ("category", "unit")}
+    r = await client.patch(f"/api/needs/{nid}", json=body, headers=ngo)
+    assert (r.status_code, r.json()["detail"]) == (422, "window_too_long")
+    # A one-off need may still span days.
+    assert await post_need(client, ngo, window_end=long["window_end"])
+
+
+async def test_roll_keeps_length_across_midnight(
+    client: AsyncClient,
+    orgs: dict[str, H],  # noqa: F811
+    db: AsyncSession,
+) -> None:
+    ngo = orgs["ngo"]
+    rolling, closed, once = (
+        await post_need(client, ngo, repeat_daily=True),
+        await post_need(client, ngo, repeat_daily=True),
+        await post_need(client, ngo),
+    )
+    # 20:00 on 28 Nov to 02:00 on 29 Nov, Dhaka (UTC+6).
+    start, end = datetime(2026, 11, 28, 14, tzinfo=UTC), datetime(2026, 11, 28, 20, tzinfo=UTC)
+    await db.execute(update(Need).values(window_start=start, window_end=end, alerted_at=end))
+    await db.execute(update(Need).where(Need.id == rolling).values(status="fulfilled"))
+    await db.execute(update(Need).where(Need.id == closed).values(status="closed"))
+    await db.commit()
+
+    now = datetime(2026, 11, 30, 4, tzinfo=UTC)  # 10:00 on 30 Nov, Dhaka
+    assert await roll_needs(db, now) == 1
+    got = {
+        n.id: n
+        for n in (await db.scalars(select(Need).execution_options(populate_existing=True))).all()
+    }
+    r = got[uuid.UUID(rolling)]
+    # That evening 20:00 to 02:00 the next morning, Dhaka.
+    assert (r.window_start, r.window_end) == (
+        datetime(2026, 11, 30, 14, tzinfo=UTC),
+        datetime(2026, 11, 30, 20, tzinfo=UTC),
+    )
+    assert (r.status, r.alerted_at) == ("open", None)
+    for nid in (closed, once):
+        assert (got[uuid.UUID(nid)].window_start, got[uuid.UUID(nid)].window_end) == (start, end)
+    assert await roll_needs(db, now) == 0
+
+
+async def test_repeat_need_counts_only_current_window(
+    client: AsyncClient,
+    orgs: dict[str, H],  # noqa: F811
+    db: AsyncSession,
+) -> None:
+    rest, ngo = orgs["rest"], orgs["ngo"]
+    now = datetime.now(UTC)
+    # Tonight's window starts later; food arranged this afternoon still counts towards it.
+    nid = await post_need(
+        client,
+        ngo,
+        quantity=10,
+        repeat_daily=True,
+        window_start=(now + timedelta(hours=2)).isoformat(),
+        window_end=(now + timedelta(hours=6)).isoformat(),
+    )
+    oid = await order(client, ngo, await post_listing(client, rest), 10, need_id=nid)
+    await client.post(f"/api/orders/{oid}/accept", json={"qty": 10}, headers=rest)
+    assert (await my_need(client, ngo, nid))["state"] == "fulfilled"
+
+    # A day passes: the window (and the order) are now yesterday's.
+    day = timedelta(days=1)
+    await db.execute(
+        update(Need).values(window_start=Need.window_start - day, window_end=Need.window_end - day)
+    )
+    await db.execute(update(Order).values(created_at=Order.created_at - day))
+    await db.commit()
+    assert await roll_needs(db, datetime.now(UTC)) == 1
+    await db.commit()
+    assert (await covered(db, [uuid.UUID(nid)]))[uuid.UUID(nid)] == 0
+    n = await my_need(client, ngo, nid)
+    assert (n["state"], n["qty_covered"]) == ("open", 0)

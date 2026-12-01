@@ -30,6 +30,9 @@ export function AdminNav() {
       <Link to="/admin/audit" className={navLink}>
         {t('audit.title')}
       </Link>
+      <Link to="/admin/relief" className={navLink}>
+        {t('relief.title')}
+      </Link>
     </nav>
   )
 }

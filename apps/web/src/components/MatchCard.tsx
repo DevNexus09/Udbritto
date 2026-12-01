@@ -7,7 +7,18 @@ import { errorBox } from '../ui'
 
 /** One suggested match: a single offer or a two-restaurant split pickup, requested in one tap.
  * `needId` links the orders to that need, so they count towards it. */
-export function MatchCard({ match: m, unit, needId }: { match: Match; unit: string; needId?: string }) {
+/** `of`: the need's quantity, for the "covers N of your M" headcount on portion needs. */
+export function MatchCard({
+  match: m,
+  unit,
+  needId,
+  of,
+}: {
+  match: Match
+  unit: string
+  needId?: string
+  of?: number
+}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
@@ -34,6 +45,11 @@ export function MatchCard({ match: m, unit, needId }: { match: Match; unit: stri
       {m.kind === 'partial' && (
         <p className="text-sm font-semibold text-amber-800">
           {t('match.partial', { pct: digits(String(m.coverage_pct)) })}
+        </p>
+      )}
+      {unit === 'portion' && of != null && (
+        <p className="text-sm text-green-900">
+          {t('match.covers', { n: digits(String(m.total_qty)), of: digits(String(of)) })}
         </p>
       )}
       {m.parts.map((p) => (

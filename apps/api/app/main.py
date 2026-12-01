@@ -20,6 +20,7 @@ from app.routers import (
     ai,
     assistant,
     auth,
+    events,
     fees,
     jobs,
     listings,
@@ -27,8 +28,11 @@ from app.routers import (
     notifications,
     orders,
     orgs,
+    relief,
+    templates,
 )
 from app.services import assistant as assistant_service
+from app.services import storage
 
 settings = get_settings()
 logs.setup(json_logs=settings.env == "prod")
@@ -93,6 +97,9 @@ app.add_middleware(logs.RequestLog)  # outermost: logs every response, 429s incl
 app.include_router(auth.router, prefix="/api")
 app.include_router(orgs.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
+app.include_router(events.router, prefix="/api")
+app.include_router(relief.router, prefix="/api")
+app.include_router(templates.router, prefix="/api")  # before listings: /listings/{id}
 app.include_router(listings.router, prefix="/api")
 app.include_router(ai.router, prefix="/api")
 app.include_router(needs.router, prefix="/api")
@@ -102,6 +109,10 @@ app.include_router(notifications.router, prefix="/api")
 app.include_router(jobs.router, prefix="/api")
 app.include_router(jobs.health_router, prefix="/api")
 app.include_router(fees.router, prefix="/api")
+if storage.local_mode():  # dev without R2 keys: uploads go to apps/api/.dev-storage
+    from app.routers import dev_storage
+
+    app.include_router(dev_storage.router, prefix="/api")
 
 
 @app.get("/api/health")

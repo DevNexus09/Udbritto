@@ -178,8 +178,27 @@ export type Listing = Omit<ListingIn, 'hygiene_ok'> & {
   qty_remaining: number
   photo_urls: string[]
   state: 'active' | 'expired' | 'fully_claimed' | 'withdrawn'
+  feeds: number | null // people fed by what's left; null when the unit can't say
   created_at: string
 }
+export type MyListing = Listing & {
+  open_requests: number // 0 unless active
+  nearby_needs: number // 0 unless active
+}
+// A regular offer: the 7 repeating fields of a listing plus when to remind (Dhaka time).
+export type ListingTemplate = Pick<
+  Listing,
+  'kind' | 'title_bn' | 'description' | 'unit' | 'price_per_unit' | 'storage' | 'allergens'
+> & {
+  id: string
+  org_id: string
+  weekdays: number // bitmask, Mon=1 … Sun=64
+  remind_at: string // "HH:MM:SS"
+  active: boolean
+  last_reminded_on: string | null
+  created_at: string
+}
+export type TemplatePatch = Partial<Pick<ListingTemplate, 'weekdays' | 'remind_at' | 'active'>>
 export type AiDraft = {
   kind: Kind
   title_bn: string
@@ -220,7 +239,46 @@ export type NeedIn = {
   window_start: string
   window_end: string
   transport_modes: Mode[]
+  repeat_daily: boolean // window (max 24 h) moves to the next day once it passes
 }
+export const EVENT_OCCASIONS = ['wedding', 'iftar', 'feast', 'other'] as const
+export const EVENT_STATUSES = ['announced', 'posted', 'cancelled'] as const
+export type Occasion = (typeof EVENT_OCCASIONS)[number]
+export type EventStatus = (typeof EVENT_STATUSES)[number]
+export type EventIn = {
+  occasion: Occasion
+  title_bn: string
+  expected_at: string // roughly when the food is ready: now+2 h … now+14 d
+  approx_portions: number
+  notes: string | null
+}
+export type FoodEvent = EventIn & {
+  id: string
+  org_id: string
+  status: EventStatus
+  listing_id: string | null
+  created_at: string
+}
+export type MyEvent = FoodEvent & { interested: number }
+export type UpcomingEvent = FoodEvent & {
+  org_name_bn: string
+  org_type: OrgType
+  zone: string | null
+  distance_km: number
+  i_am_interested: boolean
+}
+// An admin-drawn disaster area: inside it, search reaches twice as far and dry goods come first.
+export type ReliefZoneIn = {
+  title_bn: string
+  title_en: string
+  message_bn: string
+  message_en: string
+  lat: number
+  lng: number
+  radius_km: number // straight-line
+  ends_at: string
+}
+export type ReliefZone = ReliefZoneIn & { id: string; active: boolean; created_at: string }
 export const NEED_STATES = ['open', 'fulfilled', 'closed', 'expired'] as const
 export type Need = NeedIn & {
   id: string
@@ -409,6 +467,10 @@ export const NOTIFICATION_TYPES = [
   'need_fulfilled',
   'verification',
   'invoice_ready',
+  'listing_reminder',
+  'event_announced',
+  'event_cancelled',
+  'event_posted',
 ] as const
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number]
 // Named so it doesn't shadow the browser's Notification API.
@@ -725,18 +787,49 @@ export const api = {
 
   safetyRules: () => request<SafetyRule[]>('/listings/rules'),
   browse: (cursor?: string | null) => request<Page<BrowseListing>>(paged('/listings', cursor)),
-  myListings: () => request<Listing[]>('/listings/mine'),
+  myListings: () => request<MyListing[]>('/listings/mine'),
   // `key`: one Idempotency-Key per form, so a double tap or retry creates one listing.
-  createListing: (body: ListingIn, key: string, ai_parse_id?: number, need_id?: string) =>
+  createListing: (
+    body: ListingIn,
+    key: string,
+    ai_parse_id?: number,
+    need_id?: string,
+    event_id?: string,
+  ) =>
     post<Listing>(
       '/listings',
-      { ...body, ai_parse_id: ai_parse_id ?? null, need_id: need_id ?? null },
+      {
+        ...body,
+        ai_parse_id: ai_parse_id ?? null,
+        need_id: need_id ?? null,
+        event_id: event_id ?? null,
+      },
       'POST',
       key,
     ),
   editListing: (id: string, body: ListingIn) => post<Listing>(`/listings/${id}`, body, 'PUT'),
   withdrawListing: (id: string, force = false) =>
     post<Listing>(`/listings/${id}/withdraw`, { force }),
+  templates: () => request<ListingTemplate[]>('/listings/templates'),
+  createTemplate: (listingId: string, weekdays: number, remindAt: string) =>
+    post<ListingTemplate>('/listings/templates', {
+      listing_id: listingId,
+      weekdays,
+      remind_at: remindAt,
+    }),
+  patchTemplate: (id: string, patch: TemplatePatch) =>
+    post<ListingTemplate>(`/listings/templates/${id}`, patch, 'PATCH'),
+  deleteTemplate: (id: string) => post<void>(`/listings/templates/${id}`, undefined, 'DELETE'),
+  announceEvent: (body: EventIn) => post<FoodEvent>('/events', body),
+  myEvents: () => request<MyEvent[]>('/events/mine'),
+  upcomingEvents: () => request<UpcomingEvent[]>('/events/upcoming'),
+  setInterest: (id: string, on: boolean) =>
+    post<void>(`/events/${id}/interest`, undefined, on ? 'POST' : 'DELETE'),
+  cancelEvent: (id: string) => post<FoodEvent>(`/events/${id}/cancel`),
+  activeReliefZones: () => request<ReliefZone[]>('/relief-zones/active'),
+  adminReliefZones: () => request<ReliefZone[]>('/admin/relief-zones'),
+  createReliefZone: (body: ReliefZoneIn) => post<ReliefZone>('/admin/relief-zones', body),
+  endReliefZone: (id: string) => post<ReliefZone>(`/admin/relief-zones/${id}/end`),
   parseListing: (text: string) =>
     post<{ parse_id: number; draft: AiDraft; cap: string | null; clamped: boolean }>(
       '/ai/parse-listing',

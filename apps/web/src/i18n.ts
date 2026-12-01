@@ -34,6 +34,13 @@ export function fmtTime(iso: string): string {
   })
 }
 
+export type Tier = 'ok' | 'soon' | 'urgent' | 'over'
+export function timeLeft(deadlineIso: string, now: Date): { minutes: number; tier: Tier } {
+  const minutes = Math.max(0, Math.floor((new Date(deadlineIso).getTime() - now.getTime()) / 60_000))
+  const tier = minutes > 120 ? 'ok' : minutes >= 30 ? 'soon' : minutes > 0 ? 'urgent' : 'over'
+  return { minutes, tier }
+}
+
 // <input type="datetime-local"> works in local time without an offset.
 export const toLocal = (iso: string | null | undefined) => {
   if (!iso) return ''

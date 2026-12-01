@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     # Road km (straight line x 1.4). Matching/alerts vs browse and "needs near me".
     match_radius_km: float = Field(default=5, gt=0, le=50)
     browse_radius_km: float = Field(default=15, gt=0, le=100)
+    kg_per_person: float = Field(default=0.4, gt=0, le=5)  # cooked kg → "feeds N"
     # Where viewers without an approved org may browse: [min_lat, min_lng, max_lat, max_lng].
     # Env as JSON, e.g. PILOT_BBOX=[23.70,90.35,23.90,90.45]. Default: greater Dhaka.
     pilot_bbox: tuple[float, float, float, float] = (23.65, 90.30, 23.95, 90.55)

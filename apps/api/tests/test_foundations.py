@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -88,6 +89,7 @@ async def test_jobs_record_runs_and_health(
             "notify-drain": "stale",
             "monthly-invoices": "stale",
             "trust-scores": "stale",
+            "listing-reminders": "stale",
         },
     )
     for name in (
@@ -96,6 +98,7 @@ async def test_jobs_record_runs_and_health(
         "notify-drain",
         "monthly-invoices",
         "trust-scores",
+        "listing-reminders",
     ):
         now = datetime.now(UTC)
         db.add(JobRun(name=name, started_at=now, finished_at=now, ok=True))
@@ -132,3 +135,24 @@ async def test_upload_confirm(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(HTTPException) as e:
             await storage.confirm("b", "k", 2000, {"image/jpeg"})
         assert e.value.detail == "upload_invalid" and bad.deleted == ["k"]
+
+
+def test_local_storage_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(storage, "LOCAL_ROOT", tmp_path)
+    s3 = storage._LocalS3()
+    url = s3.generate_presigned_url("put_object", {"Bucket": "b", "Key": "l/x.jpg"}, 60)
+    assert url == "/api/dev-storage/b/l/x.jpg"
+    p = storage.local_path("b", "l/x.jpg")
+    assert p is not None
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"abc")
+    p.with_name("x.jpg.type").write_text("image/jpeg")
+    assert s3.head_object(Bucket="b", Key="l/x.jpg") == {
+        "ContentLength": 3,
+        "ContentType": "image/jpeg",
+    }
+    [page] = s3.get_paginator("list_objects_v2").paginate(Bucket="b", Prefix="l/")
+    assert [o["Key"] for o in page["Contents"]] == ["l/x.jpg"]
+    s3.delete_objects(Bucket="b", Delete={"Objects": [{"Key": "l/x.jpg"}]})
+    assert not p.exists()
+    assert storage.local_path("b", "../../etc/passwd") is None

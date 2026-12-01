@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -44,11 +44,13 @@ async def _outs(db: AsyncSession, needs: list[Need], now: datetime) -> list[Need
     return [_out(n, now, got[n.id]) for n in needs]
 
 
-def _check_window(start: datetime, end: datetime, now: datetime) -> None:
+def _check_window(start: datetime, end: datetime, now: datetime, repeat: bool) -> None:
     if start >= end:
         raise HTTPException(422, "window_invalid")
     if end <= now:
         raise HTTPException(422, "window_past")
+    if repeat and end - start > timedelta(days=1):
+        raise HTTPException(422, "window_too_long")  # a daily window can't overlap the next
 
 
 @router.post("", status_code=201, response_model=NeedOut)
@@ -62,7 +64,7 @@ async def create_need(
     if (stored := await replay(db, user.id, key)) is not None:
         return stored
     now = datetime.now(UTC)
-    _check_window(body.window_start, body.window_end, now)
+    _check_window(body.window_start, body.window_end, now, body.repeat_daily)
     if org.type == "restaurant" and body.category != "ingredient":
         raise HTTPException(422, "restaurant_ingredients_only")  # cooked meals go to NGOs only
     need = Need(org_id=org.id, **body.model_dump())
@@ -104,7 +106,7 @@ async def edit_need(
     if _state(need, now) != "open":
         raise HTTPException(409, "need_not_open")
     check_qty(need.unit, body.quantity)
-    _check_window(body.window_start, body.window_end, now)
+    _check_window(body.window_start, body.window_end, now, body.repeat_daily)
     got = (await covered(db, [need.id]))[need.id]
     if body.quantity < got:
         raise HTTPException(409, "quantity_below_covered")

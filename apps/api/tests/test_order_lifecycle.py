@@ -66,7 +66,7 @@ async def test_lifecycle_rules_with_frozen_time(
     await step(client, rest, picked, "transport/accept", {"version": 1})
     await step(client, rest, picked, "ready")
     await step(client, ngo, picked, "picked-up")
-    assert await run_lifecycle(client) == {"expired": 0, "no_show": 0, "completed": 0}
+    assert await run_lifecycle(client) == {"expired": 0, "no_show": 0, "completed": 0, "rolled": 0}
 
     # Time passes: both listings' deadlines are 61 min gone, the pickup 25 h old.
     now = datetime.now(UTC)
@@ -76,8 +76,13 @@ async def test_lifecycle_rules_with_frozen_time(
     )
     await db.commit()
     assert await remaining(db, lid) == 30
-    assert await run_lifecycle(client) == {"expired": 1, "no_show": 1, "completed": 1}
-    assert await run_lifecycle(client) == {"expired": 0, "no_show": 0, "completed": 0}  # idempotent
+    assert await run_lifecycle(client) == {"expired": 1, "no_show": 1, "completed": 1, "rolled": 0}
+    assert await run_lifecycle(client) == {
+        "expired": 0,
+        "no_show": 0,
+        "completed": 0,
+        "rolled": 0,
+    }  # idempotent
 
     got = {
         o.id: o
@@ -188,3 +193,7 @@ async def test_every_transition_tells_the_other_side(
         Notification.user_id == me["id"], Notification.type == "order_message"
     )
     assert len((await db.scalars(q)).all()) == 1
+
+
+async def test_lifecycle_rolls_daily_needs(client: AsyncClient) -> None:
+    assert (await run_lifecycle(client))["rolled"] == 0

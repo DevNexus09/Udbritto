@@ -27,6 +27,7 @@ Tuning (defaults are fine unless noted):
 |---|---|---|
 | `PILOT_BBOX` | greater Dhaka | **Set to the pilot zone**, JSON `[min_lat,min_lng,max_lat,max_lng]`. Viewers without an approved org only browse inside it |
 | `MATCH_RADIUS_KM`, `BROWSE_RADIUS_KM` | 5, 15 | Road km (straight line × 1.4) for need alerts vs browse / "needs near me" |
+| `KG_PER_PERSON` | 0.4 | Cooked food per person, for the "feeds ~N" label on kg listings |
 | `AI_MODEL` | `claude-opus-5-5` | Listing parser model. Run the parser eval before changing it |
 | `AI_PARSES_PER_ORG_PER_DAY`, `ASSISTANT_MESSAGES_PER_USER_PER_DAY` | 30, 40 | AI cost caps; the assistant's draft tool shares the parse quota |
 | `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | 15, 30 | Session lifetimes |
@@ -50,6 +51,7 @@ GitHub variables: `WEB_SENTRY_DSN` (web errors, optional), `BACKUP_ENABLED=true`
 | `notify-drain` | `* * * * *` | retries failed push/email deliveries (1, 5, 15 min backoff, 4 tries) |
 | `orphan-photos` | `0 4 * * *` | deletes listing photos uploaded over 24 h ago that no listing uses |
 | `monthly-invoices` | `0 3 1 * *` | issues last month's invoice to each restaurant with a fee > 0 and notifies + emails it |
+| `listing-reminders` | `*/15 * * * *` | reminds restaurants of regular offers due today (weekday and time in Dhaka), once per template per day |
 | `trust-scores` | `30 4 * * *` | recomputes every approved org's trust score and 30-day no-show count; lifts no-show request blocks that have aged out |
 
 ```bash

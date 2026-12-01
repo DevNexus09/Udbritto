@@ -1,17 +1,18 @@
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import get_args
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy import ColumnElement, and_, null, select
+from sqlalchemy import ColumnElement, and_, func, null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user, trading_org
 from app.idempotency import idempotency_key, remember, replay
-from app.models import AuditLog, Listing, Need, Order, Org, User
+from app.models import AuditLog, EventAnnouncement, EventInterest, Listing, Need, Order, Org, User
 from app.pagination import Page, PageParams, offset_of, offset_page, page_params
 from app.ratelimit import Throttle
 from app.schemas.listings import (
@@ -20,6 +21,7 @@ from app.schemas.listings import (
     ListingIn,
     ListingOut,
     ListingState,
+    MineOut,
     PhotoContentType,
     PhotoIn,
     PhotoUploadOut,
@@ -28,8 +30,9 @@ from app.schemas.listings import (
 )
 from app.services.effects import after_commit
 from app.services.needs import sync_need
-from app.services.notify import alert_needs, notify, send_queued
+from app.services.notify import alert_needs, enqueue, notify, send_queued
 from app.services.orders import Actor, transition
+from app.services.relief import scale, zones_at
 from app.services.safety_rules import (
     BASE,
     STORAGE_FOR_KIND,
@@ -64,12 +67,21 @@ def _state(listing: Listing, now: datetime) -> ListingState:
     return "fully_claimed" if listing.qty_remaining <= 0 else "active"
 
 
+def feeds(listing: Listing, kg_per_person: float) -> int | None:
+    if listing.unit == "portion":
+        return int(listing.qty_remaining)
+    if listing.kind == "cooked_meal" and listing.unit == "kg":
+        return int(listing.qty_remaining / Decimal(str(kg_per_person)))
+    return None
+
+
 def _out(listing: Listing, now: datetime) -> ListingOut:
     return ListingOut.model_validate(
         {
             **{c: getattr(listing, c) for c in ListingOut.model_fields if hasattr(listing, c)},
             "photo_urls": [photo_url(k) for k in listing.photos],
             "state": _state(listing, now),
+            "feeds": feeds(listing, get_settings().kg_per_person),
         }
     )
 
@@ -108,7 +120,7 @@ async def _confirm_photos(keys: list[str], known: list[str]) -> None:
 
 
 def _fields(body: ListingIn) -> dict[str, object]:
-    return body.model_dump(exclude={"hygiene_ok", "ai_parse_id", "need_id"})
+    return body.model_dump(exclude={"hygiene_ok", "ai_parse_id", "need_id", "event_id"})
 
 
 @router.get("/rules")
@@ -166,6 +178,11 @@ async def create_listing(
             raise HTTPException(422, "invalid_ai_parse")
         if await db.scalar(select(Listing.id).where(Listing.ai_parse_id == body.ai_parse_id)):
             raise HTTPException(409, "ai_parse_used")
+    event = None
+    if body.event_id is not None:  # locked, so an event is posted at most once
+        event = await db.get(EventAnnouncement, body.event_id, with_for_update=True)
+        if event is None or event.org_id != org.id or event.status != "announced":
+            raise HTTPException(409, "event_closed")
     await _confirm_photos(body.photos, [])
     listing = Listing(
         org_id=org.id, qty_remaining=body.quantity, ai_parse_id=body.ai_parse_id, **_fields(body)
@@ -173,9 +190,16 @@ async def create_listing(
     db.add(listing)
     await db.flush()
     await db.refresh(listing)
+    if event is not None:
+        event.status, event.listing_id = "posted", listing.id
+        q = select(EventInterest.org_id).where(EventInterest.event_id == event.id)
+        interested = list((await db.scalars(q)).all())
+        payload = {"org": org.name_bn, "title": listing.title_bn}
+        await enqueue(db, interested, "event_posted", payload)  # committed with the listing
     out = _out(listing, now)
     remember(db, user.id, key, 201, out)
     await db.commit()
+    await send_queued(db)  # interested orgs hear before the general need alerts
     await after_commit(alert_needs(db, listing, org))
     if body.need_id is not None:
         await after_commit(_offer_for_need(db, body.need_id, listing, org))
@@ -185,7 +209,7 @@ async def create_listing(
 @router.get("/mine")
 async def my_listings(
     org: Org = Depends(restaurant_org), db: AsyncSession = Depends(get_session)
-) -> list[ListingOut]:
+) -> list[MineOut]:
     q = (
         select(Listing)
         .where(Listing.org_id == org.id)
@@ -193,7 +217,39 @@ async def my_listings(
         .limit(200)
     )
     now = datetime.now(UTC)
-    return [_out(x, now) for x in (await db.scalars(q)).all()]
+    outs = [_out(x, now) for x in (await db.scalars(q)).all()]
+    active = [o.id for o in outs if o.state == "active"]
+    requests: dict[uuid.UUID, int] = {}
+    needs: dict[tuple[str, str], int] = {}
+    if active:
+        rq = (
+            select(Order.listing_id, func.count())
+            .where(Order.listing_id.in_(active), Order.status == "requested")
+            .group_by(Order.listing_id)
+        )
+        requests = {lid: n for lid, n in (await db.execute(rq)).all()}
+        # Same filters as alert_needs (services/notify.py), counted once per kind and unit.
+        nq = (
+            select(Need.category, Need.unit, func.count())
+            .join(Org, Org.id == Need.org_id)
+            .where(
+                Need.status == "open",
+                Need.window_end > now,
+                Need.org_id != org.id,
+                Org.verification_status == "approved",
+                near(org.lat, org.lng, get_settings().match_radius_km),
+            )
+            .group_by(Need.category, Need.unit)
+        )
+        needs = {(k, u): n for k, u, n in (await db.execute(nq)).all()}
+    return [
+        MineOut(
+            **o.model_dump(),
+            open_requests=requests.get(o.id, 0) if o.state == "active" else 0,
+            nearby_needs=needs.get((o.kind, o.unit), 0) if o.state == "active" else 0,
+        )
+        for o in outs
+    ]
 
 
 async def _own_active(db: AsyncSession, org: Org, listing_id: uuid.UUID) -> Listing:
@@ -329,13 +385,18 @@ async def browse(
         lat0, lng0, lat1, lng1 = s.pilot_bbox
         q = q.where(and_(Org.lat.between(lat0, lat1), Org.lng.between(lng0, lng1)))
     if viewer is not None:
+        # Inside a relief zone: search twice as far, and dry goods (they keep) first.
+        relief = bool(await zones_at(db, viewer.lat, viewer.lng, now))
+        radius = scale(s.browse_radius_km, relief)
         q = q.where(
             Listing.org_id != viewer.id,
-            near(viewer.lat, viewer.lng, s.browse_radius_km),
-            km <= s.browse_radius_km,
+            near(viewer.lat, viewer.lng, radius),
+            km <= radius,
         )
         if viewer.type == "restaurant":
             q = q.where(Listing.kind == "ingredient")  # cooked meals go to NGOs/kitchens only
+        if relief:
+            q = q.order_by(Listing.kind != "ingredient")
         q = q.order_by(km)
     q = q.order_by(Listing.deadline, Listing.id)
     offset = offset_of(page)

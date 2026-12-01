@@ -2,10 +2,10 @@
 
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -14,16 +14,24 @@ from app.services.matching import NeedSpec, Offer
 
 # Orders that no longer count towards their need.
 DROPPED = ("declined", "cancelled", "expired", "no_show")  # food that never reached the need
+DAY = timedelta(days=1)
 
 
 async def covered(db: AsyncSession, need_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
-    """Accepted quantity of each need's live orders."""
+    """Accepted quantity of each need's live orders. A daily need counts only orders made
+    since its previous window ended (windows are at most a day), so food arranged in the
+    afternoon counts towards that evening, and yesterday's orders stop counting."""
     ids = list(need_ids)
     if not ids:
         return {}
     q = (
         select(Order.need_id, func.sum(Order.qty_accepted))
-        .where(Order.need_id.in_(ids), Order.status.not_in(DROPPED))
+        .join(Need, Need.id == Order.need_id)
+        .where(
+            Order.need_id.in_(ids),
+            Order.status.not_in(DROPPED),
+            or_(~Need.repeat_daily, Order.created_at > Need.window_end - DAY),
+        )
         .group_by(Order.need_id)
     )
     got = {n: s for n, s in (await db.execute(q)).all() if n is not None}
@@ -47,6 +55,31 @@ async def sync_need(db: AsyncSession, need_id: uuid.UUID | None) -> Need | None:
     if need.status == "fulfilled" and not done and need.window_end > datetime.now(UTC):
         need.status = "open"
     return None
+
+
+async def roll_needs(db: AsyncSession, now: datetime) -> int:
+    """Move each daily need whose window has passed to the next day it is still ahead, keeping
+    its hours and length (Dhaka has no DST, so whole days in UTC are whole days there), and
+    open it again for alerts and orders. The caller commits."""
+    q = (
+        select(Need)
+        .where(
+            Need.status.in_(("open", "fulfilled")),
+            Need.repeat_daily,
+            Need.window_end <= now,
+        )
+        .with_for_update(skip_locked=True)
+        .limit(500)
+    )
+    due = (await db.scalars(q)).all()
+    for need in due:
+        shift = ((now - need.window_end) // DAY + 1) * DAY
+        need.window_start += shift
+        need.window_end += shift
+        need.status = "open"
+        need.alerted_at = None
+    await db.flush()
+    return len(due)
 
 
 def to_offer(li: Listing, org: Org) -> Offer:

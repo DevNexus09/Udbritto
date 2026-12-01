@@ -1,6 +1,7 @@
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import boto3  # type: ignore[import-untyped]
@@ -14,8 +15,71 @@ UPLOAD_SECONDS = 600
 VIEW_SECONDS = 300  # admin doc links expire fast; the bucket itself is private
 
 
+# Dev without R2 keys: objects live on disk and the API serves them (routers/dev_storage.py).
+LOCAL_ROOT = Path(__file__).resolve().parents[2] / ".dev-storage"
+LOCAL_PREFIX = "/api/dev-storage"
+
+
+def local_mode() -> bool:
+    s = get_settings()
+    return s.env == "dev" and not (s.r2_access_key_id and s.r2_secret_access_key)
+
+
+def local_path(bucket: str, key: str) -> Path | None:
+    """The file for bucket/key, or None if it would escape LOCAL_ROOT."""
+    p = (LOCAL_ROOT / bucket / key).resolve()
+    return p if p.is_relative_to(LOCAL_ROOT) and p != LOCAL_ROOT else None
+
+
+class _LocalS3:
+    """Just the boto3 S3 calls this module makes, backed by LOCAL_ROOT."""
+
+    def _file(self, bucket: str, key: str) -> Path:
+        p = local_path(bucket, key)
+        if p is None:
+            raise ValueError("bad key")
+        return p
+
+    def generate_presigned_url(self, op: str, Params: dict[str, Any], ExpiresIn: int) -> str:
+        return f"{LOCAL_PREFIX}/{Params['Bucket']}/{Params['Key']}"
+
+    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        p = self._file(Bucket, Key)
+        if not p.is_file():
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        ct = p.with_name(p.name + ".type")
+        return {"ContentLength": p.stat().st_size, "ContentType": ct.read_text()}
+
+    def delete_object(self, Bucket: str, Key: str) -> None:
+        p = self._file(Bucket, Key)
+        p.unlink(missing_ok=True)
+        p.with_name(p.name + ".type").unlink(missing_ok=True)
+
+    def delete_objects(self, Bucket: str, Delete: dict[str, Any]) -> None:
+        for o in Delete["Objects"]:
+            self.delete_object(Bucket, o["Key"])
+
+    def get_paginator(self, op: str) -> "_LocalS3":
+        return self
+
+    def paginate(self, Bucket: str, Prefix: str) -> list[dict[str, Any]]:
+        root = LOCAL_ROOT / Bucket
+        files = [p for p in root.rglob("*") if p.is_file() and p.suffix != ".type"]
+        objs = [
+            {
+                "Key": k,
+                "LastModified": datetime.fromtimestamp(p.stat().st_mtime, UTC),
+            }
+            for p in files
+            if (k := p.relative_to(root).as_posix()).startswith(Prefix)
+        ]
+        return [{"Contents": objs}]
+
+
 @lru_cache
 def _client() -> Any:
+    if local_mode():
+        return _LocalS3()
     s = get_settings()
     return boto3.client(
         "s3",
@@ -59,6 +123,8 @@ def presign_photo_upload(key: str, content_type: str, size: int | None = None) -
 
 
 def photo_url(key: str) -> str:
+    if local_mode():
+        return f"{LOCAL_PREFIX}/{get_settings().r2_photos_bucket}/{key}"
     return f"{get_settings().photos_public_url.rstrip('/')}/{key}"
 
 

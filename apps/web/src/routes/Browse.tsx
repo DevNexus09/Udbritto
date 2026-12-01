@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../auth'
 import { ListingCard } from '../components/ListingCard'
 import { TrustBadge } from '../components/TrustBadge'
+import { UpcomingEvents } from '../components/UpcomingEvents'
 import { digits } from '../i18n'
 import { usePaged } from '../paged'
 import { errorBox, input, outlineBtn } from '../ui'
@@ -159,6 +160,7 @@ export function Browse() {
         {t('nav.back')}
       </Link>
       <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('browse.title')}</h2>
+      {myOrg && myOrg.type !== 'restaurant' && <UpcomingEvents />}
 
       <details className="rounded-xl border border-gray-200 p-3">
         <summary className="cursor-pointer font-semibold">{t('browse.filters')}</summary>
