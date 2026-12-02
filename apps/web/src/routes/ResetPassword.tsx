@@ -30,7 +30,7 @@ export function ResetPassword() {
 
   return (
     <form onSubmit={onSubmit} className="mx-auto max-w-md space-y-4" noValidate>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('reset.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('reset.title')}</h2>
       {done ? (
         <>
           <Notice>{t('reset.done')}</Notice>

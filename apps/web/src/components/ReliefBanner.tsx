@@ -35,7 +35,7 @@ export function ReliefBanner() {
         <div
           key={z.id}
           role="status"
-          className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950"
+          className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950"
         >
           <div className="flex-1">
             <p className="font-semibold">

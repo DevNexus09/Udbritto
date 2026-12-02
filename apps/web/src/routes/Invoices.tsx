@@ -95,7 +95,7 @@ export function Invoices() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('invoice.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('invoice.title')}</h2>
       <p className="text-sm text-gray-600">{t('invoice.help')}</p>
       {error && (
         <p role="alert" className={errorBox}>

@@ -24,7 +24,7 @@ export function ForgotPassword() {
 
   return (
     <form onSubmit={onSubmit} className="mx-auto max-w-md space-y-4" noValidate>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('forgot.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('forgot.title')}</h2>
       {sent ? (
         // Same message whether or not the address has an account (the API never says).
         <Notice>{t('forgot.sent', { email: email.trim() })}</Notice>

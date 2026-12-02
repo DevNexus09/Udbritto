@@ -1,7 +1,127 @@
 @import "tailwindcss";
 @import "@fontsource/noto-sans-bengali/400.css";
 @import "@fontsource/noto-sans-bengali/600.css";
+@import "@fontsource/noto-sans-bengali/700.css";
+@import "@fontsource-variable/anek-bangla/wght.css";
 
+/* Palette: #1B3B1A #2E5D2C #5B8F43 #8FCF6A #C7E9A5 #F3FBE6. The green and gray scales are
+   remapped onto it so every existing green and gray utility in the app speaks the same palette. */
 @theme {
   --font-sans: "Noto Sans Bengali", system-ui, sans-serif;
+  --font-display: "Anek Bangla Variable", "Noto Sans Bengali", system-ui, sans-serif;
+
+  --color-green-50: #f3fbe6;
+  --color-green-100: #e4f4cf;
+  --color-green-200: #c7e9a5;
+  --color-green-300: #aadc86;
+  --color-green-400: #8fcf6a;
+  --color-green-500: #72b052;
+  --color-green-600: #5b8f43;
+  --color-green-700: #2e5d2c;
+  --color-green-800: #244b23;
+  --color-green-900: #1b3b1a;
+  --color-green-950: #102510;
+
+  --color-emerald-50: var(--color-green-50);
+  --color-emerald-100: var(--color-green-100);
+  --color-emerald-600: var(--color-green-600);
+  --color-emerald-700: var(--color-green-700);
+
+  /* Neutrals carry a little of the forest so they never read as cold gray. */
+  --color-gray-50: #f7f9f2;
+  --color-gray-100: #eef2e7;
+  --color-gray-200: #dfe6d6;
+  --color-gray-300: #c6d0bb;
+  --color-gray-400: #96a28c;
+  --color-gray-500: #6b7863;
+  --color-gray-600: #525d4b;
+  --color-gray-700: #3c4637;
+  --color-gray-800: #283026;
+  --color-gray-900: #172016;
+  --color-gray-950: #0d130c;
+
+  --shadow-soft: 0 1px 2px rgb(27 59 26 / 0.06), 0 8px 24px -12px rgb(27 59 26 / 0.18);
+  --shadow-lift: 0 2px 4px rgb(27 59 26 / 0.06), 0 20px 40px -18px rgb(27 59 26 / 0.35);
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    accent-color: var(--color-green-700);
+    caret-color: var(--color-green-700);
+  }
+  body {
+    @apply bg-green-50 text-gray-900 antialiased;
+  }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+  ::selection {
+    background: var(--color-green-200);
+    color: var(--color-green-900);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-green-600);
+    outline-offset: 2px;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+  table, .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-gray-300) transparent;
+  }
+}
+
+/* Soft leaf light behind the app; glass panels need something to blur. */
+@utility app-backdrop {
+  background:
+    radial-gradient(60rem 30rem at 100% -10%, rgb(199 233 165 / 0.55), transparent 60%),
+    radial-gradient(40rem 26rem at -10% 110%, rgb(143 207 106 / 0.18), transparent 60%),
+    var(--color-green-50);
+  background-attachment: fixed;
+}
+
+@utility glass {
+  background: rgb(255 255 255 / 0.62);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border-color: rgb(255 255 255 / 0.7);
+}
+
+@utility glass-dark {
+  background: rgb(27 59 26 / 0.45);
+  backdrop-filter: blur(20px) saturate(1.3);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  border-color: rgb(199 233 165 / 0.16);
+}
+
+@utility forest {
+  background:
+    radial-gradient(48rem 28rem at 85% 0%, rgb(91 143 67 / 0.55), transparent 65%),
+    radial-gradient(36rem 24rem at 0% 100%, rgb(46 93 44 / 0.8), transparent 70%),
+    var(--color-green-900);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+  }
+}
+
+@utility rise {
+  animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

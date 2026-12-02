@@ -77,7 +77,7 @@ export function AdminOrg() {
       {!data && !error && <p className="text-gray-500">{t('loading')}</p>}
       {org && data && (
         <>
-          <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{org.name_bn}</h2>
+          <h2 className="font-display text-3xl font-semibold text-green-900">{org.name_bn}</h2>
           {org.name_en && <p className="text-gray-600">{org.name_en}</p>}
           <dl className="space-y-1 text-sm">
             <div>

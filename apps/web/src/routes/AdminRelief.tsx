@@ -74,7 +74,7 @@ export function AdminRelief() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('relief.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('relief.title')}</h2>
       <p className="text-gray-600">{t('relief.intro')}</p>
       {error && (
         <p role="alert" className={errorBox}>
@@ -104,7 +104,7 @@ export function AdminRelief() {
               <button
                 type="button"
                 onClick={() => void end(z)}
-                className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-800"
+                className="rounded-full border border-red-300 px-3 py-1.5 text-sm font-medium text-red-800"
               >
                 {t('relief.end')}
               </button>

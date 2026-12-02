@@ -347,7 +347,7 @@ export function ListingForm({
         <div className="flex flex-wrap gap-2">
           {photos.map((p) => (
             <div key={p.key} className="relative">
-              <img src={p.url} alt="" className="h-20 w-20 rounded-lg object-cover" />
+              <img src={p.url} alt="" className="h-20 w-20 rounded-xl object-cover" />
               <button
                 type="button"
                 aria-label={t('listing.removePhoto')}

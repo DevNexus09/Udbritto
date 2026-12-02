@@ -77,7 +77,7 @@ function Assistant() {
       ref={btn}
       type="button"
       onClick={() => setOpen(true)}
-      className="fixed right-4 bottom-20 z-40 rounded-full bg-green-700 px-5 py-3 text-base font-semibold text-white shadow-lg shadow-green-900/20 transition hover:bg-green-800 lg:right-8 lg:bottom-8"
+      className="fixed right-4 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 rounded-full bg-green-900 px-5 py-3 text-base font-semibold text-green-50 shadow-lift ring-1 ring-green-400/30 transition hover:bg-green-800 lg:right-8 lg:bottom-8"
     >
       {t('chat.open')}
     </button>

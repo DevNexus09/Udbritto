@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, Navigate } from 'react-router'
+import { Link } from 'react-router'
+import { Landing } from './Landing'
 import { api, ApiError, type Me } from '../api/client'
 import { useAuth } from '../auth'
 import { DocUpload } from '../components/DocUpload'
@@ -29,22 +30,23 @@ export function Home() {
     if (user) load()
   }, [user, load])
 
-  if (!user) return <Navigate to="/login" replace />
+  if (!user) return <Landing />
 
   const org = me?.org
   const { main, admin } = navItems(me, t)
   const actions = [...main.filter((n) => n.to !== '/' && n.to !== '/notifications'), ...admin]
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl bg-gradient-to-br from-green-700 to-emerald-600 p-6 text-white shadow-sm lg:p-8">
-        <p className="text-sm text-green-100">{t('nav.welcome')}</p>
-        <p className="mt-1 text-2xl font-semibold lg:text-3xl">
+      <section className="forest relative overflow-hidden rounded-[2rem] p-6 text-white shadow-lift sm:p-8 lg:p-10">
+        <p className="text-green-200/80">{t('nav.welcome')}</p>
+        <p className="mt-1 font-display text-3xl font-semibold lg:text-4xl">
           {org?.name_bn ?? t('home.loggedIn')}
         </p>
-        <p className="mt-1 text-green-100">
-          {org ? `${t(`orgType.${org.type}`)} · ` : ''}
-          {`${user.first_name} ${user.last_name} · @${user.username}`}
+        <p className="glass-dark mt-5 inline-flex max-w-full flex-wrap items-center gap-x-2 rounded-full border px-4 py-1.5 text-sm text-green-50/90">
+          {org && <span className="font-semibold text-green-300">{t(`orgType.${org.type}`)}</span>}
+          <span className="truncate">{`${user.first_name} ${user.last_name} · @${user.username}`}</span>
         </p>
+        <div aria-hidden className="absolute -top-20 -right-16 size-72 rounded-full bg-green-400/20 blur-3xl" />
       </section>
 
       {error && (
@@ -92,20 +94,21 @@ export function Home() {
 
       {me && (
         <section>
-          <h2 className="mb-3 text-sm font-semibold tracking-wide text-gray-500 uppercase">
+          <h2 className="mb-3 font-display text-lg font-semibold text-gray-800">
             {t('nav.quick')}
           </h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 lg:gap-4">
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {actions.map((n) => (
               <Link
                 key={n.to}
                 to={n.to}
-                className="group flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:shadow-md hover:ring-green-600 lg:p-5"
+                className="group flex items-center gap-3 rounded-full bg-white py-2 pr-5 pl-2 shadow-soft ring-1 ring-gray-200/70 transition hover:bg-green-900 hover:ring-green-900"
               >
-                <span className="grid size-11 place-items-center rounded-xl bg-green-50 text-green-700 group-hover:bg-green-700 group-hover:text-white">
-                  <Icon name={n.icon} className="size-6" />
+                <span className="grid size-11 shrink-0 place-items-center rounded-full bg-green-100 text-green-800 transition-colors group-hover:bg-green-400 group-hover:text-green-950">
+                  <Icon name={n.icon} className="size-5" />
                 </span>
-                <span className="font-semibold text-gray-900">{n.label}</span>
+                <span className="flex-1 truncate font-semibold text-gray-900 group-hover:text-white">{n.label}</span>
+                <Icon name="arrow" className="size-4 text-gray-400 transition group-hover:translate-x-0.5 group-hover:text-green-300" />
               </Link>
             ))}
           </div>

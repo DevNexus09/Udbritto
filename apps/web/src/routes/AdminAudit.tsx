@@ -56,7 +56,7 @@ export function AdminAudit() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('audit.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('audit.title')}</h2>
       <form onSubmit={apply} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {FIELDS.map((f) => (
           <label key={f} className="block space-y-1 text-sm">

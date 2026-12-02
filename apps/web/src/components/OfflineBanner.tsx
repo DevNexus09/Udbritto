@@ -16,7 +16,7 @@ export function OfflineBanner() {
   const online = useSyncExternalStore(subscribe, () => navigator.onLine)
   if (online) return null
   return (
-    <p role="status" className="mb-4 rounded-lg bg-amber-100 px-3 py-2 text-amber-900">
+    <p role="status" className="mb-4 rounded-xl bg-amber-100 px-3 py-2 text-amber-900">
       {t('offline')}
     </p>
   )

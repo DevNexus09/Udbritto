@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/anek-bangla": "^5.3.0",
     "@fontsource/noto-sans-bengali": "^5.3.0",
     "@sentry/browser": "^11.20.0",
     "@tailwindcss/vite": "^4.3.5",

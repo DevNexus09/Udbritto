@@ -34,7 +34,7 @@ export function AdminMetrics() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('metrics.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('metrics.title')}</h2>
       <div role="tablist" className="flex gap-2">
         {PERIODS.map((d) => (
           <button

@@ -8,7 +8,7 @@ import { usePaged } from '../paged'
 import { errorBox, input, outlineBtn } from '../ui'
 
 const smallBtn =
-  'rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium hover:border-green-700 disabled:opacity-60'
+  'rounded-xl border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium hover:border-green-700 disabled:opacity-60'
 
 /** PLAN AD1: find a user; suspend, send a reset link, promote or demote. Each action audited. */
 export function AdminUsers() {
@@ -62,7 +62,7 @@ export function AdminUsers() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
+      <h2 className="font-display text-3xl font-semibold text-green-900">
         {t('adminUsers.title')}
       </h2>
       <form role="search" onSubmit={search} className="flex gap-2">

@@ -62,7 +62,7 @@ export function Orders() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('order.mine')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('order.mine')}</h2>
       {error && (
         <p role="alert" className={errorBox}>
           {t(`errors.${error}`, { defaultValue: t('errors.unknown') })}

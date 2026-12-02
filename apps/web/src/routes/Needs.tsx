@@ -188,7 +188,7 @@ export function Needs() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('need.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('need.title')}</h2>
 
       <form ref={fe.ref} onSubmit={submit} className="space-y-4">
         <fieldset className="flex gap-2">

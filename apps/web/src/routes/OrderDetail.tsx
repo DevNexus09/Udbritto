@@ -701,7 +701,7 @@ export function OrderDetail() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-2xl font-semibold tracking-tight text-gray-900">
+            <h2 className="font-display text-3xl font-semibold text-green-900">
               {o.listing_title}
             </h2>
             <span className="rounded-full bg-green-50 px-3 py-1 text-sm font-semibold text-green-800 ring-1 ring-green-200">

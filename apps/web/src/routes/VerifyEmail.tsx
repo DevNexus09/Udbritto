@@ -30,7 +30,7 @@ export function VerifyEmail() {
 
   return (
     <div className="mx-auto max-w-md space-y-4">
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('verify.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('verify.title')}</h2>
       {state === 'working' && <p className="text-gray-500">{t('loading')}</p>}
       {state === 'done' && <Notice>{t('verify.done')}</Notice>}
       {state !== 'working' && state !== 'done' && (

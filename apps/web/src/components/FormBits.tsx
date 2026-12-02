@@ -45,7 +45,7 @@ export function Notice({ children }: { children: ReactNode }) {
   return (
     <p
       role="status"
-      className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-green-900"
+      className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-green-900"
     >
       {children}
     </p>

@@ -24,7 +24,7 @@ export function MyEvents() {
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase">
+      <h2 className="font-display text-lg font-semibold text-gray-800">
         {t('event.mine')}
       </h2>
       {error && (
@@ -54,14 +54,14 @@ export function MyEvents() {
               <div className="flex flex-wrap gap-2 text-sm">
                 <Link
                   to={`/listings/new?event=${e.id}`}
-                  className="rounded-lg bg-green-700 px-3 py-1.5 font-semibold text-white hover:bg-green-800"
+                  className="rounded-full bg-green-700 px-3 py-1.5 font-semibold text-white hover:bg-green-800"
                 >
                   {t('event.ready')}
                 </Link>
                 <button
                   type="button"
                   onClick={() => void cancel(e.id)}
-                  className="rounded-lg border border-red-300 px-3 py-1.5 font-medium text-red-800"
+                  className="rounded-full border border-red-300 px-3 py-1.5 font-medium text-red-800"
                 >
                   {t('event.cancel')}
                 </button>

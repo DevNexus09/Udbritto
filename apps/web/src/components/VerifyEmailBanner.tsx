@@ -17,7 +17,7 @@ export function VerifyEmailBanner() {
   return (
     <div
       role="status"
-      className="mb-4 space-y-2 rounded-lg bg-amber-100 px-3 py-2 wrap-anywhere text-amber-900"
+      className="mb-4 space-y-2 rounded-xl bg-amber-100 px-3 py-2 wrap-anywhere text-amber-900"
     >
       <p>{t('verifyBanner.text', { email: user.email })}</p>
       {sent ? (

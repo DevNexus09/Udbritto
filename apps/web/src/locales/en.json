@@ -798,5 +798,57 @@
   "role": {
     "manager": "Manager",
     "staff": "Staff"
+  },
+  "landing": {
+    "headline": "Good food shouldn't end the night in a bin.",
+    "lede": "Restaurants post what's left after service. Verified NGOs, orphanages and community kitchens claim it, agree pickup, and confirm it arrived. All in one place, in Bangla.",
+    "getStarted": "Get started",
+    "haveAccount": "I already have an account",
+    "stage": {
+      "posted": "Posted",
+      "claimed": "Claimed",
+      "transport": "Transport agreed",
+      "pickup": "Picked up",
+      "received": "Received"
+    },
+    "stageHint": {
+      "posted": "by the restaurant",
+      "claimed": "by a verified NGO",
+      "transport": "who brings it",
+      "pickup": "on the way"
+    },
+    "sample": {
+      "where": "Dhanmondi · 1.2 km away",
+      "food": "Chicken biryani, 40 plates",
+      "price": "Donation",
+      "time": "Pick up before 10:30 pm"
+    },
+    "impactLine": "So far {{meals}} meals and {{kg}} kg of food have reached people instead of the bin, through {{orgs}} organizations.",
+    "howTitle": "How it works",
+    "howLede": "From kitchen to plate in a few taps, with every step on record.",
+    "steps": [
+      "The restaurant posts the surplus: type it, say it, or paste a message and the AI fills in the form.",
+      "Nearby verified organizations see it on the map and claim what they can use.",
+      "Both sides agree who carries it and when, right inside the order.",
+      "The receiver confirms it arrived, and the impact is counted for both."
+    ],
+    "forDonors": "For restaurants and caterers",
+    "donorPoints": [
+      "Post surplus in under a minute",
+      "Donate it, or sell it cheaply to cover costs",
+      "Only verified organizations can claim",
+      "See the meals and money your surplus saved"
+    ],
+    "forReceivers": "For NGOs, orphanages and community kitchens",
+    "receiverPoints": [
+      "See food available near you on a map",
+      "Post what you need so donors can find you",
+      "Agree pickup or delivery in the order",
+      "Get notified the moment something new is posted"
+    ],
+    "closing": "Your kitchen's surplus could be someone's dinner tonight.",
+    "authHeadline": "Surplus food finds its way to people who need it.",
+    "authCardTitle": "Pickup agreed",
+    "authCardBody": "40 plates of biryani are on their way"
   }
 }

@@ -190,8 +190,8 @@ function Page({ docs }: { docs: Record<'bn' | 'en', Doc> }) {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{d.title}</h2>
-      <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{d.draft}</p>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{d.title}</h2>
+      <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">{d.draft}</p>
       {d.sections.map(([heading, items]) => (
         <section key={heading} className="space-y-2">
           <h3 className="font-semibold">{heading}</h3>

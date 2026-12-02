@@ -25,7 +25,7 @@ import { errorBox, input, outlineBtn } from '../ui'
 // MapLibre is ~250 KB gzipped: load it only when the map tab opens, so the list is fast on 3G.
 const BrowseMap = lazy(() => import('../components/BrowseMap'))
 
-const field = 'w-full rounded-lg border border-gray-300 px-3 py-2'
+const field = 'w-full rounded-xl border border-gray-300 px-3 py-2'
 
 type Price = 'any' | 'donation' | 'sale'
 
@@ -68,7 +68,7 @@ function RequestForm({ listing: l }: { listing: BrowseListing }) {
         <button
           type="submit"
           disabled={busy}
-          className="rounded-lg bg-green-700 px-4 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
+          className="rounded-full bg-green-700 px-4 font-semibold text-white transition hover:bg-green-800 disabled:opacity-60"
         >
           {t('order.request')}
         </button>
@@ -149,7 +149,7 @@ export function Browse() {
   )
 
   const tab = (v: 'list' | 'map') =>
-    `flex-1 rounded-lg py-2 ${view === v ? 'bg-green-700 text-white' : 'text-green-800'}`
+    `flex-1 rounded-xl py-2 ${view === v ? 'bg-green-700 text-white' : 'text-green-800'}`
 
   return (
     <div className="space-y-4">
@@ -159,7 +159,7 @@ export function Browse() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('browse.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('browse.title')}</h2>
       {myOrg && myOrg.type !== 'restaurant' && <UpcomingEvents />}
 
       <details className="rounded-xl border border-gray-200 p-3">
@@ -232,7 +232,7 @@ export function Browse() {
             <legend className="mb-1">{t('browse.excludeAllergens')}</legend>
             <div className="flex flex-wrap gap-2">
               {ALLERGENS.map((a) => (
-                <label key={a} className="flex items-center gap-1 rounded-lg border px-2 py-1">
+                <label key={a} className="flex items-center gap-1 rounded-xl border px-2 py-1">
                   <input
                     type="checkbox"
                     checked={exclude.includes(a)}

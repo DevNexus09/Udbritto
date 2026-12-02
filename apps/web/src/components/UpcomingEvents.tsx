@@ -28,7 +28,7 @@ export function UpcomingEvents() {
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase">
+      <h2 className="font-display text-lg font-semibold text-gray-800">
         {t('event.upcoming')}
       </h2>
       {error && (
@@ -58,7 +58,7 @@ export function UpcomingEvents() {
               type="button"
               aria-pressed={e.i_am_interested}
               onClick={() => void toggle(e)}
-              className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+              className={`rounded-xl border px-3 py-1.5 text-sm font-medium ${
                 e.i_am_interested
                   ? 'border-green-700 bg-green-700 text-white'
                   : 'border-green-700 bg-white text-green-800'

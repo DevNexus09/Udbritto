@@ -75,7 +75,7 @@ export function MyListings() {
         if (ls.length === 0) return null
         return (
           <section key={g} className="space-y-3">
-            <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase">
+            <h2 className="font-display text-lg font-semibold text-gray-800">
               {t(`listingState.${g}`)}
             </h2>
             <div className="grid items-start gap-3 lg:grid-cols-2">
@@ -93,14 +93,14 @@ export function MyListings() {
                     <div className="flex gap-2">
                       <Link
                         to={`/listings/${l.id}/edit`}
-                        className="flex-1 rounded-lg border border-gray-300 py-2 text-center font-medium hover:border-green-700 hover:text-green-800"
+                        className="flex-1 rounded-xl border border-gray-300 py-2 text-center font-medium hover:border-green-700 hover:text-green-800"
                       >
                         {t('listing.edit')}
                       </Link>
                       <button
                         type="button"
                         onClick={() => void withdraw(l.id)}
-                        className="flex-1 rounded-lg border border-red-300 py-2 font-medium text-red-800 hover:bg-red-50"
+                        className="flex-1 rounded-full border border-red-300 py-2 font-medium text-red-800 hover:bg-red-50"
                       >
                         {t('listing.withdraw')}
                       </button>

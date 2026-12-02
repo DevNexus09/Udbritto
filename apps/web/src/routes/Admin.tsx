@@ -9,7 +9,7 @@ import { errorBox, input, outlineBtn } from '../ui'
 
 const TABS = [...ORG_STATUSES, 'all'] as const
 const navLink =
-  'rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:border-green-700 hover:text-green-800'
+  'rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:border-green-700 hover:text-green-800'
 
 export function AdminNav() {
   const { t } = useTranslation()
@@ -66,7 +66,7 @@ export function Admin() {
       >
         {t('nav.back')}
       </Link>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('admin.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('admin.title')}</h2>
       <AdminNav />
       <form role="search" onSubmit={search} className="flex gap-2">
         <input

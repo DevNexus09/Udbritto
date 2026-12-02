@@ -72,7 +72,7 @@ export function Signup() {
 
   return (
     <form ref={fe.ref} onSubmit={onSubmit} className="mx-auto max-w-md space-y-4" noValidate>
-      <h2 className="text-2xl font-semibold tracking-tight text-gray-900">{t('signup.title')}</h2>
+      <h2 className="font-display text-3xl font-semibold text-green-900">{t('signup.title')}</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         {text('first_name', t('signup.firstName'), {
           autoComplete: 'given-name',

@@ -15,8 +15,8 @@ export default defineConfig({
         short_name: 'উদ্বৃত্ত',
         description: 'রেস্তোরাঁর উদ্বৃত্ত খাবার, কাছের রান্নাঘরে।',
         lang: 'bn',
-        theme_color: '#15803d',
-        background_color: '#ffffff',
+        theme_color: '#1B3B1A',
+        background_color: '#F3FBE6',
         display: 'standalone',
         start_url: '/',
         icons: [

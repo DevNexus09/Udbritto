@@ -55,7 +55,7 @@ export function RepeatForm({
   }
 
   return (
-    <fieldset className="space-y-3 rounded-lg bg-green-50 p-3">
+    <fieldset className="space-y-3 rounded-xl bg-green-50 p-3">
       <legend className="sr-only">{t('regular.repeat')}</legend>
       <p className="text-sm font-semibold">{t('regular.days')}</p>
       <div className="flex flex-wrap gap-1.5">
@@ -95,14 +95,14 @@ export function RepeatForm({
           type="button"
           disabled={busy || weekdays === 0 || !time}
           onClick={() => void save()}
-          className="flex-1 rounded-lg bg-green-700 py-2 font-semibold text-white disabled:opacity-60"
+          className="flex-1 rounded-full bg-green-700 py-2 font-semibold text-white disabled:opacity-60"
         >
           {t('regular.save')}
         </button>
         <button
           type="button"
           onClick={() => onDone(false)}
-          className="flex-1 rounded-lg border border-gray-300 bg-white py-2 font-medium"
+          className="flex-1 rounded-xl border border-gray-300 bg-white py-2 font-medium"
         >
           {t('regular.cancel')}
         </button>
@@ -135,7 +135,7 @@ export function RegularOffers({
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase">
+      <h2 className="font-display text-lg font-semibold text-gray-800">
         {t('regular.title')}
       </h2>
       <ErrorLine code={error} />
@@ -162,14 +162,14 @@ export function RegularOffers({
             <div className="flex flex-wrap gap-2 text-sm">
               <Link
                 to={`/listings/new?template=${tp.id}`}
-                className="rounded-lg bg-green-700 px-3 py-1.5 font-semibold text-white hover:bg-green-800"
+                className="rounded-full bg-green-700 px-3 py-1.5 font-semibold text-white hover:bg-green-800"
               >
                 {t('regular.postNow')}
               </Link>
               <button
                 type="button"
                 onClick={() => void act(api.patchTemplate(tp.id, { active: !tp.active }))}
-                className="rounded-lg border border-gray-300 px-3 py-1.5 font-medium"
+                className="rounded-xl border border-gray-300 px-3 py-1.5 font-medium"
               >
                 {t(tp.active ? 'regular.pause' : 'regular.resume')}
               </button>
@@ -178,7 +178,7 @@ export function RegularOffers({
                 onClick={() =>
                   confirm(t('regular.deleteConfirm')) && void act(api.deleteTemplate(tp.id))
                 }
-                className="rounded-lg border border-red-300 px-3 py-1.5 font-medium text-red-800"
+                className="rounded-full border border-red-300 px-3 py-1.5 font-medium text-red-800"
               >
                 {t('regular.delete')}
               </button>
