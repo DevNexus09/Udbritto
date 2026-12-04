@@ -86,7 +86,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Pilot flow smoke (signup → … → received)
         run: npm run e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
