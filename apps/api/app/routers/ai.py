@@ -1,6 +1,6 @@
+import logging
 from datetime import UTC, datetime
 
-import anthropic
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,7 +47,8 @@ async def parse(
 
     try:
         draft = await parse_listing(body.text, now)
-    except (ParseError, anthropic.AnthropicError) as e:  # refusal, outage, no key, rate limit
+    except ParseError as e:  # every route refused, down, rate limited, keyless or invalid
+        logging.getLogger(__name__).warning("listing parse failed: %s", type(e).__name__)
         raise HTTPException(502, "ai_failed") from e
     draft, cap, clamped = apply_safety(draft, await load_hours(db), now)
     log.detail = parse_detail(body.text, draft)

@@ -2,7 +2,8 @@
 
 Food-rescue marketplace for Bangladesh: restaurants post surplus food (sold cheaply or donated),
 verified NGOs, orphanages and community kitchens claim it, agree transport, and confirm receipt.
-Bangla-first UI, with an AI listing parser (Claude) and an in-app assistant (Gemini/OpenRouter fallback chain).
+Bangla-first UI, with an AI listing parser and an in-app assistant, both on one Gemini/OpenRouter fallback chain
+(`app/services/llm.py`).
 Roadmap and phase numbers referenced in code comments ("PLAN Phase N"): `docs/PLAN.md`.
 
 ## Tech stack

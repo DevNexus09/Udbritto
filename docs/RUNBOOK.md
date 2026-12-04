@@ -10,7 +10,6 @@ Cloud Run (`udbritto-api`), on top of the README list:
 |---|---|
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. The API refuses to start in prod without them |
 | `JOBS_SECRET` | 32+ random chars. Cloud Scheduler sends it as `X-Job-Secret` |
-| `ANTHROPIC_API_KEY` | AI listing parser (also used by the assistant's draft-listing tool) |
 | `COPILOT_LLM_ANSWER_ROUTES` | Assistant model chain, `provider:model,...` tried in order (providers: `gemini`, `openrouter`) |
 | `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | Assistant providers; a route without its key is skipped |
 | `R2_PHOTOS_BUCKET`, `PHOTOS_PUBLIC_URL` | Public listing photos |
@@ -28,7 +27,7 @@ Tuning (defaults are fine unless noted):
 | `PILOT_BBOX` | greater Dhaka | **Set to the pilot zone**, JSON `[min_lat,min_lng,max_lat,max_lng]`. Viewers without an approved org only browse inside it |
 | `MATCH_RADIUS_KM`, `BROWSE_RADIUS_KM` | 5, 15 | Road km (straight line × 1.4) for need alerts vs browse / "needs near me" |
 | `KG_PER_PERSON` | 0.4 | Cooked food per person, for the "feeds ~N" label on kg listings |
-| `AI_MODEL` | `claude-opus-5-5` | Listing parser model. Run the parser eval before changing it |
+| `LISTING_PARSE_ROUTES` | `gemini:gemini-3.5-flash-lite,…` | Listing parser `provider:model` chain. Run the parser eval before changing it |
 | `AI_PARSES_PER_ORG_PER_DAY`, `ASSISTANT_MESSAGES_PER_USER_PER_DAY` | 30, 40 | AI cost caps; the assistant's draft tool shares the parse quota |
 | `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | 15, 30 | Session lifetimes |
 | `OTP_MINUTES`, `OTP_MAX_ATTEMPTS`, `OTP_SENDS_PER_PHONE_PER_15MIN` | 5, 5, 3 | Optional personal phone verification only; login never uses SMS |
@@ -36,9 +35,9 @@ Tuning (defaults are fine unless noted):
 | `COOKIE_SAMESITE` | `lax` | Keep `lax`; API and web share one registrable domain |
 | `IMPACT_*` | see `config.py` | Factors behind the Impact page numbers |
 
-The API refuses to start in prod (`check_prod` in `apps/api/app/config.py`) if a secret is shorter than 32 chars or contains `change-me`, or if `SENTRY_DSN`, `ANTHROPIC_API_KEY`, a real `PHOTOS_PUBLIC_URL`, or a key for at least one assistant route is missing.
+The API refuses to start in prod (`check_prod` in `apps/api/app/config.py`) if a secret is shorter than 32 chars or contains `change-me`, or if `SENTRY_DSN`, a real `PHOTOS_PUBLIC_URL`, or a key for at least one listing-parse route and one assistant route is missing.
 
-**LLM disclosure:** the listing parser sends listing text to Anthropic; the assistant sends chat text to Google (Gemini) and OpenRouter, whose free-tier providers may store or train on it. This is disclosed in the privacy policy (`apps/web/src/routes/Legal.tsx`, bn + en) and in `pilot-guide-bn.md`. Adding a provider to `COPILOT_LLM_ANSWER_ROUTES` or changing `AI_MODEL` to another vendor means updating both first.
+**LLM disclosure:** the listing parser and the assistant send their text to Google (Gemini) and OpenRouter, whose free-tier providers may store or train on it. This is disclosed in the privacy policy (`apps/web/src/routes/Legal.tsx`, bn + en) and in `pilot-guide-bn.md`. Adding a provider to `LISTING_PARSE_ROUTES` or `COPILOT_LLM_ANSWER_ROUTES` means updating both first.
 
 GitHub variables: `WEB_SENTRY_DSN` (web errors, optional), `BACKUP_ENABLED=true` once the backup secrets exist.
 
@@ -130,7 +129,7 @@ Neon's own point-in-time restore (short window on the free tier) is faster for "
 ## AI evals (before any prompt or model change)
 
 Live calls, so they cost money and are not part of CI. Run **Actions → Eval → Run workflow**
-(`.github/workflows/eval.yml`); it needs the repo secrets `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`
+(`.github/workflows/eval.yml`); it needs the repo secrets `GEMINI_API_KEY`
 and `OPENROUTER_API_KEY`. Locally: `cd apps/api && RUN_EVAL=1 uv run pytest tests/eval -s`.
 
 | Eval | Cases | Pass bar |

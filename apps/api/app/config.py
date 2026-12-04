@@ -44,13 +44,17 @@ class Settings(BaseSettings):
     r2_photos_bucket: str = "udbritto-photos"
     photos_public_url: str = "https://photos.example.invalid"
 
-    # Empty: the SDK finds its own credentials (ANTHROPIC_API_KEY env or `ant auth login`).
-    anthropic_api_key: str = ""
-    # Switch to claude-haiku-5-5 only if it scores the same on tests/eval (PLAN §4).
-    ai_model: str = "claude-opus-5-5"
     ai_parses_per_org_per_day: int = 30
-    # In-app assistant (chatbot): "provider:model" routes tried in order, falling back on error.
-    # Providers: gemini, openrouter. The listing parser above still uses Claude (ai_model).
+    # LLM "provider:model" routes tried in order, falling back on error or an invalid reply.
+    # Providers: gemini, openrouter (OpenAI-compatible endpoints, app/services/llm.py).
+    # Listing parser: run tests/eval before changing its routes (PLAN §4).
+    # Slow thinking model last: nemotron takes ~15 s, the Gemini lites ~2 s when up.
+    listing_parse_routes: str = (
+        "gemini:gemini-3.5-flash-lite,"
+        "gemini:gemini-3.1-flash-lite,"
+        "openrouter:nvidia/nemotron-3.5-super-vl:free"
+    )
+    # In-app assistant (chatbot).
     copilot_llm_answer_routes: str = (
         "gemini:gemini-3.5-flash-lite,"
         "openrouter:nvidia/nemotron-3.5-super-vl:free,"
@@ -68,13 +72,13 @@ class Settings(BaseSettings):
     # Env as JSON, e.g. PILOT_BBOX=[23.70,90.35,23.90,90.45]. Default: greater Dhaka.
     pilot_bbox: tuple[float, float, float, float] = (23.65, 90.30, 23.95, 90.55)
 
-    @field_validator("copilot_llm_answer_routes")
+    @field_validator("listing_parse_routes", "copilot_llm_answer_routes")
     @classmethod
     def _known_providers(cls, v: str) -> str:
         for route in filter(None, (r.strip() for r in v.split(","))):
             provider, _, model = route.partition(":")
             if provider not in ("gemini", "openrouter") or not model:
-                raise ValueError(f"bad assistant route {route!r}: want gemini:… or openrouter:…")
+                raise ValueError(f"bad LLM route {route!r}: want gemini:… or openrouter:…")
         return v
 
     # Web push (VAPID). Empty private key: push is skipped, the in-app bell still works.
@@ -110,8 +114,11 @@ def _weak(secret: str) -> bool:
 
 def check_prod(s: Settings) -> None:
     """Refuse to start in prod with a value that is only safe in dev."""
-    routes = [r.split(":")[0] for r in s.copilot_llm_answer_routes.split(",") if r.strip()]
     keys = {"gemini": s.gemini_api_key, "openrouter": s.openrouter_api_key}
+
+    def keyless(raw: str) -> bool:
+        return not any(keys[r.split(":")[0].strip()] for r in raw.split(",") if r.strip())
+
     problems = [
         (_weak(s.jwt_secret) or _weak(s.otp_secret), "JWT_SECRET and OTP_SECRET: 32+ random chars"),
         (_weak(s.jobs_secret), "JOBS_SECRET: 32+ random chars"),
@@ -134,8 +141,8 @@ def check_prod(s: Settings) -> None:
             any(x in s.photos_public_url for x in (".invalid", "example", "localhost")),
             "Set PHOTOS_PUBLIC_URL",
         ),
-        (not s.anthropic_api_key, "Set ANTHROPIC_API_KEY"),
-        (not any(keys[r] for r in routes), "Set a key for at least one assistant route"),
+        (keyless(s.listing_parse_routes), "Set a key for at least one listing parse route"),
+        (keyless(s.copilot_llm_answer_routes), "Set a key for at least one assistant route"),
     ]
     for bad, msg in problems:
         if bad:

@@ -83,7 +83,7 @@ This creates fictional Dhaka restaurants, NGOs and orders at every stage, with l
 
 - OTP codes are printed to the API log (`SMS to +880…: Udbritto কোড: 123456`) instead of being sent by SMS. Emails are also printed to the log (`EMAIL_BACKEND=console`).
 - `.env.example` documents every setting. These are optional in development:
-  - `ANTHROPIC_API_KEY` enables the listing parser.
+  - `GEMINI_API_KEY` and/or `OPENROUTER_API_KEY` enable the listing parser (`LISTING_PARSE_ROUTES`) and the assistant.
   - `GEMINI_API_KEY` / `OPENROUTER_API_KEY` enable the assistant.
   - `VAPID_*` enables web push (without it you get the bell only).
   - `R2_*` enables document and photo uploads.
@@ -112,7 +112,7 @@ npm run lint && npm run build && npm test
 npm run e2e
 ```
 
-**Listing-parser eval.** This makes real Claude calls and needs `ANTHROPIC_API_KEY`. Run it before any prompt or model change; the target is ≥90% accuracy per field.
+**Listing-parser eval.** This makes real calls down `LISTING_PARSE_ROUTES` and needs `GEMINI_API_KEY`/`OPENROUTER_API_KEY`. Run it before any prompt or model change; the target is ≥90% accuracy per field.
 
 ```bash
 cd apps/api && RUN_EVAL=1 uv run pytest tests/eval -s

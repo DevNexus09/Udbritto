@@ -1,13 +1,13 @@
 """Bangla/Banglish surplus message -> draft listing. A manager reviews it before publishing."""
 
+import asyncio
 import hashlib
-import logging
+import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from functools import lru_cache
+from typing import Any
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.models import AuditLog
 from app.qty import UNIT_STEP, to_step
 from app.schemas.listings import Allergen, Unit
+from app.services.llm import LLMError, complete
 from app.services.safety_rules import DHAKA, Kind, SafetyError, Storage, deadline_cap
 
 
@@ -36,7 +37,7 @@ class ListingDraft(BaseModel):
     )
 
 
-# Stable, so it stays cacheable; the current time goes in the user message instead.
+# Stable, so providers can cache it; the current time goes in the user message instead.
 SYSTEM = """You turn a Bangladeshi restaurant manager's message about surplus food into a draft \
 listing for Udbritto, a food-rescue app. Messages are in Bangla, Banglish (Bangla in Latin \
 letters) or English, often mixed, with Bangla or Latin digits.
@@ -53,7 +54,9 @@ given, divide by quantity and round. null and listed as uncertain if not stated.
 "whole_produce".
 - Times: resolve relative times (আজ রাতে ১০টা = today 22:00, কাল সকাল = tomorrow morning) against \
 the current Asia/Dhaka time given in the message. Always output +06:00 offsets. "রাত ১০টার মধ্যে" \
-is the deadline. If cooking time is not stated for a cooked meal, leave cooked_at null and list it \
+is the deadline. A clock time with no day means its next occurrence after now (at 20:00, "৩টার \
+মধ্যে" is tomorrow 15:00). Midnight (রাত ১২টা, 12 at night) is 00:00 of the next day, never \
+of today. If cooking time is not stated for a cooked meal, leave cooked_at null and list it \
 as uncertain.
 - allergens: only those clearly implied (beef in গরুর মাংস/kala bhuna, dairy in পায়েস/দই, egg in \
 ডিম, nuts in বাদাম, shellfish in চিংড়ি). Never guess pork.
@@ -62,40 +65,49 @@ as uncertain.
 field names. Prefer marking uncertain over silently guessing."""
 
 
-@lru_cache
-def _client() -> AsyncAnthropic:
-    return AsyncAnthropic(
-        api_key=get_settings().anthropic_api_key or None, timeout=20.0, max_retries=1
-    )
+# Free-tier thinking models (nemotron) take 15-30 s under load; Gemini 503s come back in ~1 s.
+ROUTE_TIMEOUT = 40.0
+PARSE_DEADLINE = 60.0  # whole parse, across routes; then the manager fills the form by hand
+
+# The schema rides in the prompt too: json_object mode works on every route, json_schema doesn't.
+INSTRUCTIONS = (
+    f"{SYSTEM}\n\nReply with one JSON object only, no prose, matching this JSON Schema:\n"
+    f"{json.dumps(ListingDraft.model_json_schema(), ensure_ascii=False)}"
+)
+
+
+def _read(choice: dict[str, Any]) -> ListingDraft:
+    """A route's reply as a draft; ValueError (incl. ValidationError) sends it to the next."""
+    if choice.get("finish_reason") == "content_filter":
+        raise ValueError("refused")
+    text = (choice["message"].get("content") or "").strip()
+    text = text.removeprefix("```json").removeprefix("```").removesuffix("```")  # some add fences
+    return ListingDraft.model_validate_json(text)
 
 
 async def parse_listing(text: str, now: datetime) -> ListingDraft:
-    """One Claude call. Raises ParseError when the model refuses or returns nothing usable."""
+    """One call down the LLM route chain. Raises ParseError when no route gives a valid draft."""
     local = now.astimezone(DHAKA)
+    body = {
+        "messages": [
+            {"role": "system", "content": INSTRUCTIONS},
+            {
+                "role": "user",
+                "content": f"Current time in Dhaka: {local:%Y-%m-%d %H:%M (%A)}\n\n"
+                f"Message:\n{text}",
+            },
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0,
+        # Thinking models (nemotron) spend ~1.5k tokens reasoning; 2000 left some replies empty.
+        "max_tokens": 4000,
+        "reasoning_effort": "low",
+    }
     try:
-        response = await _client().beta.messages.parse(
-            model=get_settings().ai_model,
-            max_tokens=4000,
-            system=SYSTEM,
-            cache_control={"type": "ephemeral"},
-            output_config={"effort": "low"},  # short extraction; thinking can't be turned off
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            messages=[
-                {
-                    "role": "user",
-                    "content": f"Current time in Dhaka: {local:%Y-%m-%d %H:%M (%A)}\n\n"
-                    f"Message:\n{text}",
-                }
-            ],
-            output_format=ListingDraft,
-        )
-    except TypeError as e:  # the SDK raises this when no API key or profile is configured
-        logging.getLogger(__name__).exception("Claude client not configured")
+        async with asyncio.timeout(PARSE_DEADLINE):
+            draft = await complete(body, get_settings().listing_parse_routes, _read, ROUTE_TIMEOUT)
+    except (LLMError, TimeoutError) as e:
         raise ParseError("ai_failed") from e
-    if response.stop_reason == "refusal" or response.parsed_output is None:
-        raise ParseError("ai_failed")
-    draft: ListingDraft = response.parsed_output
     for field in ("cooked_at", "deadline"):  # the schema can't force an offset; assume Dhaka
         value = getattr(draft, field)
         if value is not None and value.tzinfo is None:

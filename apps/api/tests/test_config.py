@@ -21,7 +21,6 @@ GOOD: dict[str, Any] = {
     "resend_api_key": "re_x",
     "sentry_dsn": "https://x@sentry.io/1",
     "photos_public_url": "https://photos.udbritto.com",
-    "anthropic_api_key": "sk",
     "gemini_api_key": "g",
 }
 
@@ -47,7 +46,7 @@ def test_good_prod_config_loads() -> None:
         {"email_backend": "smtp", "smtp_host": ""},
         {"sentry_dsn": ""},
         {"photos_public_url": "https://photos.example.invalid"},
-        {"anthropic_api_key": ""},
+        {"listing_parse_routes": "openrouter:x:free", "openrouter_api_key": ""},
         {"gemini_api_key": "", "openrouter_api_key": ""},
     ],
 )

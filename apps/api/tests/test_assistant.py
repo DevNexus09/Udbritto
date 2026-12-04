@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import Org, User
-from app.services.assistant import LLMError, Tools, chat, history_params, routes
+from app.services.assistant import Tools, chat, history_params
+from app.services.llm import LLMError, routes
 from tests.test_orders import H, orgs, post_listing  # noqa: F401  (orgs is a fixture)
 from tests.test_orgs import login
 
@@ -77,7 +78,8 @@ async def test_chat_falls_back_through_routes_and_runs_tools(
         "copilot_llm_answer_routes",
         "gemini:g-down, openrouter:nvidia/x:free, gemini:g-last",
     )
-    assert routes() == [("gemini", "g-down"), ("openrouter", "nvidia/x:free"), ("gemini", "g-last")]
+    expect = [("gemini", "g-down"), ("openrouter", "nvidia/x:free"), ("gemini", "g-last")]
+    assert routes(get_settings().copilot_llm_answer_routes) == expect
     tried: list[str] = []
     args = {
         "category": "cooked_meal",
@@ -102,7 +104,7 @@ async def test_chat_falls_back_through_routes_and_runs_tools(
         assert body["messages"][-1]["tool_call_id"] == "c1"
         return {"finish_reason": "stop", "message": {"content": "খসড়া তৈরি।"}}
 
-    monkeypatch.setattr("app.services.assistant._post", fake_post)
+    monkeypatch.setattr("app.services.llm._post", fake_post)
     tools = Tools(None, None, None, datetime.now(UTC))  # type: ignore[arg-type]
     events = [e async for e in chat(tools, [{"role": "user", "content": "খাবার চাই"}])]
     assert [e["type"] for e in events] == ["card", "text"]
@@ -112,7 +114,7 @@ async def test_chat_falls_back_through_routes_and_runs_tools(
     async def all_down(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
         raise httpx.ConnectError("down")
 
-    monkeypatch.setattr("app.services.assistant._post", all_down)
+    monkeypatch.setattr("app.services.llm._post", all_down)
     with pytest.raises(LLMError):
         _ = [e async for e in chat(tools, [{"role": "user", "content": "x"}])]
 
@@ -166,7 +168,7 @@ def _tool_call(name: str = "get_rules", args: str = "{}") -> dict[str, Any]:
 
 async def test_chat_ends_with_ai_failed_when_routes_hang(monkeypatch: pytest.MonkeyPatch) -> None:
     # Scaled-down clock: 3 routes × 0.05 s each would run past the 0.12 s chat deadline.
-    monkeypatch.setattr("app.services.assistant.ROUTE_TIMEOUT", 0.05)
+    monkeypatch.setattr("app.services.llm.ROUTE_TIMEOUT", 0.05)
     monkeypatch.setattr("app.services.assistant.CHAT_DEADLINE", 0.12)
     monkeypatch.setattr(get_settings(), "copilot_llm_answer_routes", "gemini:a,gemini:b,gemini:c")
 
@@ -174,7 +176,7 @@ async def test_chat_ends_with_ai_failed_when_routes_hang(monkeypatch: pytest.Mon
         await asyncio.sleep(60)
         raise AssertionError
 
-    monkeypatch.setattr("app.services.assistant._post", hang)
+    monkeypatch.setattr("app.services.llm._post", hang)
     tools = Tools(None, None, None, datetime.now(UTC))  # type: ignore[arg-type]
     start = time.monotonic()
     events = [e async for e in chat(tools, [{"role": "user", "content": "x"}])]
@@ -194,7 +196,7 @@ async def test_chat_stops_on_disconnect_and_hides_tool_errors(
     async def get_rules(self: Tools) -> str:  # tool name comes from the function name
         raise RuntimeError("secret internals: +8801711111111")
 
-    monkeypatch.setattr("app.services.assistant._post", loop_forever)
+    monkeypatch.setattr("app.services.llm._post", loop_forever)
     monkeypatch.setattr(Tools, "get_rules", get_rules)
     tools = Tools(None, None, None, datetime.now(UTC))  # type: ignore[arg-type]
 

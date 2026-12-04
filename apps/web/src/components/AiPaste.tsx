@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, ApiError, type AiDraft } from '../api/client'
-import { speechCtor, startDictation } from '../speech'
+import { speechCtor, startDictation, type DictationError } from '../speech'
 import { errorBox, input } from '../ui'
 import { Icon } from './Icon'
 
@@ -14,7 +14,7 @@ export function AiPaste({ onParsed }: { onParsed: (p: Parsed) => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [voiceError, setVoiceError] = useState<'denied' | 'failed' | null>(null)
+  const [voiceError, setVoiceError] = useState<DictationError | null>(null)
   const stopRef = useRef<(() => void) | null>(null)
   const [listening, setListening] = useState(false)
   const id = useId()

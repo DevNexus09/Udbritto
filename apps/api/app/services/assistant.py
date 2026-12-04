@@ -1,8 +1,7 @@
 """Bangla in-app assistant (PLAN §4b): a tool loop over read-only, org-scoped tools.
 
-The model is picked from settings.copilot_llm_answer_routes ("provider:model,..."): each call
-tries the routes in order and falls back to the next on any error. Every provider is spoken to
-through its OpenAI-compatible chat-completions endpoint.
+The model is picked from settings.copilot_llm_answer_routes through the shared fallback chain
+in app.services.llm.
 
 No tool writes anything. Drafts come back as cards that open the normal forms, where the user
 reviews and taps to publish, so every write still goes through a human confirmation.
@@ -18,8 +17,6 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
-import anthropic
-import httpx
 from anthropic import beta_async_tool
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +30,7 @@ from app.services.listing_parser import (
     parse_listing,
     take_parse_quota,
 )
+from app.services.llm import LLMError, complete
 from app.services.matching import NeedSpec, match
 from app.services.needs import to_offer
 from app.services.safety_rules import DHAKA, load_hours
@@ -41,18 +39,9 @@ from app.services.transport import DEFAULT_RATES, load_rates, near
 KB = Path(__file__).parent.parent / "assistant" / "kb_bn.md"
 HISTORY_TURNS = 20
 MAX_ROUNDS = 6  # model calls per user message, so a tool-call loop can't run forever
-MAX_DRAFTS = 2  # draft_* tool calls per user message (draft_listing is a paid Claude call)
-ROUTE_TIMEOUT = 20.0  # seconds one route may take before falling back to the next
+MAX_DRAFTS = 2  # draft_* tool calls per user message (each draft_listing is an LLM call)
 CHAT_DEADLINE = 45.0  # seconds for the whole answer, across rounds, routes and tools
-PROVIDER_URLS = {
-    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
-}
 log = logging.getLogger(__name__)
-
-
-class LLMError(Exception):
-    """Every route in the chain failed (or none has an API key)."""
 
 
 SYSTEM_RULES = """You are উদ্বৃত্ত সহকারী, the in-app assistant of Udbritto, a food-rescue app in \
@@ -276,7 +265,7 @@ class Tools:
             return "quota_exceeded: today's AI draft limit is used up. Point to the listing form."
         try:
             draft = await parse_listing(text, self.now)
-        except (ParseError, anthropic.AnthropicError):
+        except (ParseError, LLMError):
             return "Could not make a draft. Ask the user to use the listing form."
         draft, cap, clamped = apply_safety(draft, await load_hours(self.db), self.now)
         log.detail = parse_detail(text, draft)
@@ -346,64 +335,6 @@ def history_params(rows: list[tuple[str, str]], text: str) -> list[dict[str, Any
     return [*msgs, {"role": "user", "content": text}]
 
 
-def routes() -> list[tuple[str, str]]:
-    """settings.copilot_llm_answer_routes as (provider, model) pairs, in fallback order."""
-    raw = get_settings().copilot_llm_answer_routes
-    # Split on the first ":" only: OpenRouter model ids carry their own (":free").
-    return [(p, m) for p, _, m in (r.strip().partition(":") for r in raw.split(",") if r.strip())]
-
-
-_http: httpx.AsyncClient | None = None
-
-
-def _client() -> httpx.AsyncClient:
-    """One pooled client for all LLM calls, made on first use; app lifespan closes it."""
-    global _http
-    if _http is None or _http.is_closed:
-        _http = httpx.AsyncClient(timeout=ROUTE_TIMEOUT)
-    return _http
-
-
-async def close_http() -> None:
-    if _http is not None:
-        await _http.aclose()
-
-
-async def _post(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
-    """One chat-completions call; returns choices[0]. Raises on any HTTP or shape problem."""
-    key = {"gemini": get_settings().gemini_api_key, "openrouter": get_settings().openrouter_api_key}
-    if not key[provider]:
-        raise LLMError(f"no API key for {provider}")
-    r = await _client().post(
-        PROVIDER_URLS[provider],
-        json={**body, "model": model},
-        headers={"Authorization": f"Bearer {key[provider]}"},
-    )
-    r.raise_for_status()
-    choice: dict[str, Any] = r.json()["choices"][0]
-    if not isinstance(choice.get("message"), dict):
-        raise LLMError(f"{provider} reply has no message")
-    return choice
-
-
-async def _complete(body: dict[str, Any]) -> dict[str, Any]:
-    for provider, model in routes():
-        try:
-            async with asyncio.timeout(ROUTE_TIMEOUT):  # total, not per read like httpx's
-                return await _post(provider, model, body)
-        except (
-            LLMError,
-            TimeoutError,
-            httpx.HTTPError,
-            KeyError,
-            IndexError,
-            TypeError,
-            ValueError,
-        ) as e:
-            log.warning("assistant route %s:%s failed: %r", provider, model, e)
-    raise LLMError("all routes failed")
-
-
 async def _run_tool(fns: dict[str, Any], call: dict[str, Any]) -> str:
     fn = call.get("function") or {}
     name = str(fn.get("name"))
@@ -451,7 +382,11 @@ async def chat(
             return
         try:
             async with asyncio.timeout_at(deadline):
-                choice = await _complete({"messages": convo, "tools": specs, "max_tokens": 4000})
+                choice = await complete(
+                    {"messages": convo, "tools": specs, "max_tokens": 4000},
+                    get_settings().copilot_llm_answer_routes,
+                    lambda c: c,
+                )
         except TimeoutError:
             log.warning("assistant deadline passed in round %d", round_)
             yield {"type": "error", "code": "ai_failed"}

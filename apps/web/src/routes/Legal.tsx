@@ -31,9 +31,8 @@ const PRIVACY: Record<'bn' | 'en', Doc> = {
         'যারা আমাদের হয়ে তথ্য প্রক্রিয়া করে',
         [
           'ডাটাবেস (Neon), ফাইল (Cloudflare R2), সার্ভার (Google Cloud), এসএমএস গেটওয়ে (ওটিপি)।',
-          'Anthropic (Claude): অফারের লেখা থেকে এআই খসড়া তৈরির জন্য আপনি যে লেখা পাঠান।',
           'মুখে বলে লেখা (মাইক বোতাম): আপনার কথা আপনার ব্রাউজারের ভয়েস সেবা (যেমন Google বা Apple) প্রক্রিয়া করে; আমরা অডিও পাই বা রাখি না।',
-          'Google (Gemini) ও OpenRouter-এর মাধ্যমে চলা মডেল: সহকারী চ্যাটে আপনার বার্তা, উত্তর তৈরির জন্য। OpenRouter-এর বিনামূল্যের মডেলের সরবরাহকারীরা এই লেখা সংরক্ষণ বা নিজেদের উন্নয়নে ব্যবহার করতে পারে, তাই চ্যাটে ব্যক্তিগত বা গোপন তথ্য লিখবেন না।',
+          'Google (Gemini) ও OpenRouter-এর মাধ্যমে চলা মডেল: সহকারী চ্যাটে আপনার বার্তা ও এআই খসড়ার জন্য পাঠানো অফারের লেখা, উত্তর ও খসড়া তৈরির জন্য। OpenRouter-এর বিনামূল্যের মডেলের সরবরাহকারীরা এই লেখা সংরক্ষণ বা নিজেদের উন্নয়নে ব্যবহার করতে পারে, তাই চ্যাটে ব্যক্তিগত বা গোপন তথ্য লিখবেন না।',
           'ত্রুটি রিপোর্ট (Sentry): ফোন নম্বর বা আইপি ছাড়া।',
           'আমরা আপনার তথ্য বিক্রি করি না, বিজ্ঞাপনে ব্যবহার করি না।',
         ],
@@ -73,9 +72,8 @@ const PRIVACY: Record<'bn' | 'en', Doc> = {
         'Who processes data for us',
         [
           'Database (Neon), files (Cloudflare R2), servers (Google Cloud), an SMS gateway (OTP).',
-          'Anthropic (Claude): the text you send to the AI offer drafter.',
           "Voice typing (mic button): your speech is processed by your browser's speech service (for example Google or Apple); we never receive or keep the audio.",
-          'Google (Gemini) and models hosted via OpenRouter: your assistant chat messages, to produce a reply. Providers of free OpenRouter models may store or train on that text, so do not type personal or confidential details into the chat.',
+          'Google (Gemini) and models hosted via OpenRouter: your assistant chat messages and the text you send to the AI offer drafter, to produce replies and drafts. Providers of free OpenRouter models may store or train on that text, so do not type personal or confidential details into the chat.',
           'Error reports (Sentry): without phone numbers or IP addresses.',
           'We never sell your data or use it for advertising.',
         ],

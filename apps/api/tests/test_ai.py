@@ -1,10 +1,12 @@
+import json
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
 
 from app.config import get_settings
-from app.services.listing_parser import ListingDraft, ParseError, apply_safety
+from app.services.listing_parser import ListingDraft, ParseError, apply_safety, parse_listing
 from app.services.safety_rules import DEFAULT_HOURS, DHAKA
 from tests.test_listings import orgs  # noqa: F401  (fixture)
 
@@ -27,6 +29,27 @@ def draft(**over: object) -> ListingDraft:
         "uncertain_fields": [],
     }
     return ListingDraft.model_validate({**base, **over})
+
+
+async def test_parse_falls_back_past_bad_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "listing_parse_routes", "gemini:a,openrouter:b:free")
+    good = draft().model_dump(mode="json") | {"deadline": "2026-12-01T22:00:00"}  # no offset
+    replies = {"a": "not json", "b:free": f"```json\n{json.dumps(good)}\n```"}
+    tried: list[str] = []
+
+    async def fake_post(provider: str, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        tried.append(model)
+        assert body["response_format"] == {"type": "json_object"}
+        return {"finish_reason": "stop", "message": {"content": replies[model]}}
+
+    monkeypatch.setattr("app.services.llm._post", fake_post)
+    d = await parse_listing("৪০ প্লেট বিরিয়ানি", NOW)
+    assert tried == ["a", "b:free"]
+    assert d.deadline == datetime(2026, 12, 1, 22, tzinfo=DHAKA)
+
+    replies["b:free"] = "{}"  # valid JSON, wrong shape: every route fails
+    with pytest.raises(ParseError):
+        await parse_listing("x", NOW)
 
 
 def test_deadline_within_cap_untouched() -> None:

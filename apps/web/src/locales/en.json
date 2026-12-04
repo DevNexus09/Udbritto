@@ -431,7 +431,8 @@
     "start": "Speak",
     "stop": "Stop",
     "denied": "Microphone access is blocked. Allow it in your browser settings, or type instead.",
-    "failed": "Couldn't hear that. Try again or type instead."
+    "failed": "Couldn't hear that. Try again or type instead.",
+    "network": "Voice typing needs an internet connection and works in Chrome, Edge or Safari. Type instead for now."
   },
   "regular": {
     "title": "Regular offers",

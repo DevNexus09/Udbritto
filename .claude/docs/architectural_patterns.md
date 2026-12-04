@@ -102,8 +102,8 @@ with `apps/web/`.
   `app/services/storage.py`, so browsers upload directly and the API never streams files.
 
 ### LLM integration
-- Listing parser: Claude via `AsyncAnthropic`, model from `settings.ai_model` (`app/config.py:45`),
-  stable prompt marked `cache_control: ephemeral` (`app/services/listing_parser.py:71`).
+- Listing parser: `LISTING_PARSE_ROUTES` through the shared chain in `app/services/llm.py`, JSON mode
+  with the `ListingDraft` schema in the prompt; a reply that fails validation falls to the next route.
 - Assistant (chatbot): provider fallback chain from `COPILOT_LLM_ANSWER_ROUTES`
   (`app/config.py:49`), parsed by `routes()` (`app/services/assistant.py:302`). Each model call
   tries routes in order via OpenAI-compatible chat completions (`_complete`, `assistant.py:327`);

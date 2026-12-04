@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.deps import current_user
 from app.models import AssistantMessage, Org, User
-from app.services import assistant
+from app.services import assistant, llm
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
@@ -69,7 +69,7 @@ async def chat(
                 if ev["type"] == "text":
                     reply.append(ev["text"])
                 yield _sse(ev)
-        except assistant.LLMError:  # every route down, rate limited or without a key
+        except llm.LLMError:  # every route down, rate limited or without a key
             logging.getLogger(__name__).exception("assistant call failed")
             yield _sse({"type": "error", "code": "ai_failed"})
         if reply:

@@ -31,8 +31,7 @@ from app.routers import (
     relief,
     templates,
 )
-from app.services import assistant as assistant_service
-from app.services import storage
+from app.services import llm, storage
 
 settings = get_settings()
 logs.setup(json_logs=settings.env == "prod")
@@ -65,7 +64,7 @@ class SecurityHeaders:
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
-    await assistant_service.close_http()  # the shared LLM client, opened on first use
+    await llm.close_http()  # the shared LLM client, opened on first use
 
 
 prod = settings.env == "prod"
