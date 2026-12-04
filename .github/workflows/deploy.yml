@@ -54,7 +54,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.target.outputs.sha }} # exactly the commit CI tested
       - uses: astral-sh/setup-uv@v7
@@ -96,7 +96,7 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.target.outputs.sha }}
       - uses: actions/setup-node@v5
